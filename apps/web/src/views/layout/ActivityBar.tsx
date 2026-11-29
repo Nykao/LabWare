@@ -9,14 +9,13 @@ import {
   PenLine,
   Settings,
 } from 'lucide-react';
-import type { ActivityView, WorkspaceDensity } from '../../types/ide';
+import type { ActivityView } from '../../types/ide';
 
 interface ActivityBarProps {
   leftOpen: boolean;
   activityView: ActivityView;
-  density: WorkspaceDensity;
   onSelectView: (view: ActivityView) => void;
-  onToggleDensity: () => void;
+  onToggleLeftPanel: () => void;
 }
 
 const TOP_ITEMS: Array<{
@@ -45,11 +44,9 @@ const BOTTOM_ITEMS: Array<{
 export function ActivityBar({
   leftOpen,
   activityView,
-  density,
   onSelectView,
-  onToggleDensity,
+  onToggleLeftPanel,
 }: ActivityBarProps) {
-  const isCompact = density === 'compact';
   const isActive = (v: ActivityView) => leftOpen && activityView === v;
 
   const renderBtn = ({
@@ -66,7 +63,7 @@ export function ActivityBar({
     <button
       key={id}
       type="button"
-      className={`activity-btn ${!isCompact ? 'activity-btn-labeled' : ''} ${
+      className={`activity-btn activity-btn-labeled ${
         isActive(id) ? 'activity-btn-active' : ''
       }`}
       aria-label={title}
@@ -75,13 +72,13 @@ export function ActivityBar({
       onClick={() => onSelectView(id)}
     >
       <Icon size={18} aria-hidden="true" />
-      {!isCompact && <span className="activity-label">{label}</span>}
+      <span className="activity-label">{label}</span>
     </button>
   );
 
   return (
     <nav
-      className={`ide-activity-bar ${!isCompact ? 'ide-activity-bar-labeled' : ''}`}
+      className="ide-activity-bar ide-activity-bar-labeled"
       aria-label="Primary workspace navigation"
     >
       <div className="activity-group">{TOP_ITEMS.map(renderBtn)}</div>
@@ -90,17 +87,21 @@ export function ActivityBar({
         {BOTTOM_ITEMS.map(renderBtn)}
         <button
           type="button"
-          className={`activity-btn ${!isCompact ? 'activity-btn-labeled' : ''}`}
-          aria-label={isCompact ? 'Expand navigation labels (Default mode)' : 'Collapse to Compact icon rail'}
-          title={isCompact ? 'Switch to Default labeled dock' : 'Switch to Compact Maker icon rail'}
-          onClick={onToggleDensity}
+          className={`activity-btn activity-btn-labeled ${!leftOpen ? 'activity-btn-active' : ''}`}
+          aria-label={leftOpen ? 'Hide left panel (Compact view)' : 'Show left panel'}
+          aria-pressed={!leftOpen}
+          title={leftOpen ? 'Hide left panel to expand canvas' : 'Show left panel'}
+          onClick={onToggleLeftPanel}
         >
-          {isCompact ? (
-            <ChevronsRight size={16} aria-hidden="true" />
-          ) : (
+          {leftOpen ? (
             <>
               <ChevronsLeft size={16} aria-hidden="true" />
               <span className="activity-label">Compact</span>
+            </>
+          ) : (
+            <>
+              <ChevronsRight size={16} aria-hidden="true" />
+              <span className="activity-label">Expand</span>
             </>
           )}
         </button>

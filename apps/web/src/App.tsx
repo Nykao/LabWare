@@ -351,11 +351,14 @@ export function App() {
           <ActivityBar
             leftOpen={leftOpen}
             activityView={activityView}
-            density={settings.density}
             onSelectView={handleToggleSidebarView}
-            onToggleDensity={() =>
-              settings.handleDensityChange(settings.density === 'compact' ? 'default' : 'compact')
-            }
+            onToggleLeftPanel={() => {
+              setLeftOpen((v) => {
+                const next = !v;
+                if (next && viewportTier === 'medium') setRightOpen(false);
+                return next;
+              });
+            }}
           />
         )}
 

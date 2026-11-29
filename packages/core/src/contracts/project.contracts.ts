@@ -64,7 +64,7 @@ export type BreadboardGenerateRequestContract = z.infer<typeof BreadboardGenerat
 
 export const FirmwareStarterRequestSchema = z.object({
   schPath: z.string().trim().min(1, 'schPath is required'),
-  framework: z.enum(['arduino', 'esp-idf', 'stm32-hal', 'micropython', 'generic-c']).optional(),
+  framework: z.enum(['arduino', 'micropython', 'pins-header']).optional(),
 });
 export type FirmwareStarterRequestContract = z.infer<typeof FirmwareStarterRequestSchema>;
 

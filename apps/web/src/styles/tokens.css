@@ -4,7 +4,15 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Neutral Antigravity-style carbon/graphite dark IDE palette (zero blue cast) */
+  /* Relative Typography Scale (LABWARE_UIUX_PLAN.md P1) */
+  --text-display: 1.5rem;
+  --text-heading: 0.9375rem;
+  --text-control: 0.85rem;
+  --text-body: 0.9rem;
+  --text-meta: 0.8rem;
+  --text-mono: 0.8rem;
+
+  /* Neutral Antigravity-style carbon/graphite dark IDE palette */
   --bg-app: #141416;
   --bg-activity: #18181b;
   --bg-surface: #1b1b1e;
@@ -20,26 +28,38 @@
   --bg-canvas-frame: #111113;
   --bg-canvas-paper: #fdfdfb;
 
+  /* Decorative borders vs interactive control outlines (WCAG 3:1 non-text contrast) */
   --border-subtle: #27272c;
-  --border-strong: #36363d;
+  --border-strong: #4a4a56;
+  --control-border: #76768a;
 
+  /* Text hierarchy (WCAG AA ≥4.5:1 on common surfaces) */
   --text-primary: #ececef;
-  --text-secondary: #b4b4bc;
-  --text-muted: #7c7c86;
+  --text-secondary: #c2c2cc;
+  --text-muted: #a4a4b0;
 
-  --accent: #3b82f6;
-  --accent-hover: #60a5fa;
-  --accent-soft: rgba(59, 130, 246, 0.16);
-  --accent-text: #ffffff;
+  /* Semantic Action & Selection tokens (WCAG AA: #FFFFFF on #2563EB = 5.17:1, hover #1D4ED8 = 6.70:1) */
+  --action-bg: #2563eb;
+  --action-hover: #1d4ed8;
+  --action-text: #ffffff;
+  --selection-accent: #60a5fa;
+  --focus-ring: #93c5fd;
+
+  /* Legacy aliases preserved for existing inline styles */
+  --accent: var(--action-bg);
+  --accent-hover: var(--action-hover);
+  --accent-soft: rgba(59, 130, 246, 0.18);
+  --accent-text: var(--action-text);
 
   --ok: #34d399;
-  --ok-soft: rgba(16, 185, 129, 0.14);
+  --ok-soft: rgba(16, 185, 129, 0.16);
   --warn: #fbbf24;
-  --warn-soft: rgba(245, 158, 11, 0.15);
-  --err: #f87171;
-  --err-soft: rgba(239, 68, 68, 0.15);
-  --info: #38bdf8;
-  --info-soft: rgba(14, 165, 233, 0.15);
+  --warn-soft: rgba(245, 158, 11, 0.16);
+  --err: #fca5a5;
+  --err-solid: #dc2626;
+  --err-soft: rgba(239, 68, 68, 0.18);
+  --info: #7dd3fc;
+  --info-soft: rgba(14, 165, 233, 0.18);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
@@ -61,32 +81,50 @@
   --bg-active: #e4e9f5;
   --bg-tab-bar: #efefef;
   --bg-tab-active: #ffffff;
-  --bg-status-bar: #eaeaeD;
+  --bg-status-bar: #eaeaed;
 
   --bg-canvas-frame: #e9e9ed;
   --bg-canvas-paper: #fdfdfb;
 
-  --border-subtle: #dedee4;
-  --border-strong: #c8c8d2;
+  --border-subtle: #dcdce3;
+  --border-strong: #b4b5c2;
+  --control-border: #777987;
 
   --text-primary: #141418;
-  --text-secondary: #3f3f48;
-  --text-muted: #6c6c78;
+  --text-secondary: #35353e;
+  --text-muted: #575764;
 
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
+  --action-bg: #2563eb;
+  --action-hover: #1d4ed8;
+  --action-text: #ffffff;
+  --selection-accent: #2563eb;
+  --focus-ring: #1d4ed8;
+
+  --accent: var(--action-bg);
+  --accent-hover: var(--action-hover);
   --accent-soft: #eff6ff;
-  --accent-text: #ffffff;
+  --accent-text: var(--action-text);
 
-  --ok: #059669;
+  /* WCAG AA light badges (≥5.2:1 contrast) */
+  --ok: #047857;
   --ok-soft: #ecfdf5;
-  --warn: #d97706;
+  --warn: #92400e;
   --warn-soft: #fffbeb;
-  --err: #dc2626;
+  --err: #b91c1c;
+  --err-solid: #b91c1c;
   --err-soft: #fef2f2;
-  --info: #0284c7;
+  --info: #075985;
   --info-soft: #f0f9ff;
 
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+/* Compact Maker Density Preference (Phase U4) */
+[data-density='compact'] {
+  --text-heading: 0.85rem;
+  --text-control: 0.78rem;
+  --text-body: 0.82rem;
+  --text-meta: 0.73rem;
+  --text-mono: 0.74rem;
 }

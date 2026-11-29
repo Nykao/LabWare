@@ -1,11 +1,15 @@
 import {
+  ChevronDown,
   Download,
   ExternalLink,
+  FileSpreadsheet,
+  FileText,
   PanelBottom,
   PanelLeft,
   PanelRight,
   RotateCcw,
 } from 'lucide-react';
+import { useState } from 'react';
 import type { OpenSchematicTab } from '../../types/ide';
 
 interface TopBarProps {
@@ -17,6 +21,7 @@ interface TopBarProps {
   rightOpen: boolean;
   onRestoreSnapshot: (snapId: string) => void;
   onExportPdf: () => void;
+  onDownloadBomCsv: () => void;
   onOpenInKicad: () => void;
   onToggleLeft: () => void;
   onToggleBottom: () => void;
@@ -32,11 +37,14 @@ export function TopBar({
   rightOpen,
   onRestoreSnapshot,
   onExportPdf,
+  onDownloadBomCsv,
   onOpenInKicad,
   onToggleLeft,
   onToggleBottom,
   onToggleRight,
 }: TopBarProps) {
+  const [showExportMenu, setShowExportMenu] = useState(false);
+
   return (
     <header className="ide-topbar">
       <div className="ide-topbar-group">
@@ -52,12 +60,13 @@ export function TopBar({
             <span className="mono" style={{ fontWeight: 600 }}>
               {activeTab.name}.kicad_sch
             </span>
-            <span className="badge badge-muted">sha {activeTab.sha256.slice(0, 8)}</span>
             {activeTab.kicadOutOfSync ? (
-              <span className="badge badge-warn">KiCad out of sync</span>
+              <span className="badge badge-warn">↻ KiCad needs reload</span>
             ) : activeTab.lockedByKicad ? (
-              <span className="badge badge-info">KiCad open (.lck)</span>
-            ) : null}
+              <span className="badge badge-info">KiCad open</span>
+            ) : (
+              <span className="badge badge-ok">✓ Synced</span>
+            )}
           </>
         ) : (
           <span className="muted">KiCad Companion Workspace</span>
@@ -73,14 +82,65 @@ export function TopBar({
             title={`Restore previous snapshot (${latestUndoSnap.summary})`}
             onClick={() => onRestoreSnapshot(latestUndoSnap.id)}
           >
-            <RotateCcw size={13} aria-hidden="true" /> Undo
+            <RotateCcw size={14} aria-hidden="true" /> Undo
           </button>
         )}
         {activeTab && (
           <>
-            <button type="button" className="btn" onClick={onExportPdf}>
-              <Download size={13} aria-hidden="true" /> PDF
-            </button>
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="btn"
+                aria-haspopup="menu"
+                aria-expanded={showExportMenu}
+                onClick={() => setShowExportMenu((v) => !v)}
+              >
+                <Download size={14} aria-hidden="true" /> Export
+                <ChevronDown size={12} aria-hidden="true" />
+              </button>
+              {showExportMenu && (
+                <div
+                  role="menu"
+                  className="section-card"
+                  style={{
+                    position: 'absolute',
+                    insetInlineEnd: 0,
+                    top: 'calc(100% + 4px)',
+                    zIndex: 40,
+                    minInlineSize: 185,
+                    background: 'var(--bg-elevated)',
+                    borderColor: 'var(--control-border)',
+                    boxShadow: 'var(--shadow-md)',
+                    gap: 4,
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn"
+                    style={{ justifyContent: 'flex-start' }}
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      onExportPdf();
+                    }}
+                  >
+                    <FileText size={14} aria-hidden="true" /> Export Schematic PDF
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn"
+                    style={{ justifyContent: 'flex-start' }}
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      onDownloadBomCsv();
+                    }}
+                  >
+                    <FileSpreadsheet size={14} aria-hidden="true" /> Export BOM CSV
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="btn btn-primary"
@@ -91,7 +151,7 @@ export function TopBar({
               }
               onClick={onOpenInKicad}
             >
-              <ExternalLink size={13} aria-hidden="true" />{' '}
+              <ExternalLink size={14} aria-hidden="true" />{' '}
               {activeTab.kicadOutOfSync ? 'Reload in KiCad' : 'Open in KiCad'}
             </button>
           </>
@@ -101,29 +161,29 @@ export function TopBar({
           <button
             type="button"
             className={`btn btn-icon ${leftOpen ? 'btn-icon-active' : ''}`}
-            title="Toggle Left Explorer (Cmd/Ctrl+B)"
-            aria-label="Toggle Left Explorer"
+            title="Toggle Left Projects Dock (Cmd/Ctrl+B)"
+            aria-label="Toggle Left Projects Dock"
             onClick={onToggleLeft}
           >
-            <PanelLeft size={14} aria-hidden="true" />
+            <PanelLeft size={15} aria-hidden="true" />
           </button>
           <button
             type="button"
             className={`btn btn-icon ${bottomOpen ? 'btn-icon-active' : ''}`}
-            title="Toggle Bottom Panel — Problems / KiCad Output / BOM (Cmd/Ctrl+`)"
-            aria-label="Toggle Bottom Panel"
+            title="Toggle Checks & Terminal Drawer (Cmd/Ctrl+`)"
+            aria-label="Toggle Checks and Terminal Drawer"
             onClick={onToggleBottom}
           >
-            <PanelBottom size={14} aria-hidden="true" />
+            <PanelBottom size={15} aria-hidden="true" />
           </button>
           <button
             type="button"
             className={`btn btn-icon ${rightOpen ? 'btn-icon-active' : ''}`}
-            title="Toggle AI Agent Panel"
-            aria-label="Toggle AI Agent Panel"
+            title="Toggle AI Assistant Dock"
+            aria-label="Toggle AI Assistant Dock"
             onClick={onToggleRight}
           >
-            <PanelRight size={14} aria-hidden="true" />
+            <PanelRight size={15} aria-hidden="true" />
           </button>
         </div>
       </div>

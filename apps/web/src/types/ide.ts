@@ -8,6 +8,13 @@ import type {
 } from '@labware/core';
 
 export type IdeTheme = 'dark' | 'light';
+export type WorkspaceDensity = 'default' | 'compact';
+
+export interface GeminiQuotaStatus {
+  exhausted: boolean;
+  reason?: string;
+  updatedAt?: string;
+}
 export type ActivityView = 'explorer' | 'symbols' | 'history' | 'learn' | 'notes' | 'settings' | 'status';
 export type BottomPanelTab = 'problems' | 'output' | 'bom' | 'handoff' | 'terminal';
 export type AgentMode = 'auto' | 'review' | 'ask';

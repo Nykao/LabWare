@@ -1,14 +1,20 @@
 import type { InstalledDemoSchematic, ProjectSummary } from '@labware/core';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Bug,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardCopy,
   Columns2,
   ExternalLink,
   Eye,
   FileCode2,
+  FlaskConical,
   FolderOpen,
   FolderPlus,
   ImagePlus,
@@ -18,6 +24,7 @@ import {
   Maximize2,
   Plus,
   RefreshCw,
+  Search,
   Sparkles,
   Square,
   Wrench,
@@ -30,6 +37,7 @@ import type {
   ActiveAiRun,
   AiEffortLevel,
   CanvasViewMode,
+  GeminiQuotaStatus,
   GeneratePromptPayload,
   InlineImageAttachment,
   OpenSchematicTab,
@@ -61,6 +69,8 @@ interface CenterCanvasProps {
   error: string | null;
   lastFailedAction: RetryableAiAction | null;
   geminiConfigured: boolean;
+  geminiQuota: GeminiQuotaStatus;
+  onOpenSettings?: () => void;
   activeAiRun: ActiveAiRun | null;
   pendingArchitecture: PendingArchitecturePlan | null;
   pendingProposal: PendingReviewProposal | null;
@@ -103,6 +113,8 @@ export function CenterCanvas({
   error,
   lastFailedAction,
   geminiConfigured,
+  geminiQuota,
+  onOpenSettings,
   activeAiRun,
   pendingArchitecture,
   pendingProposal,
@@ -142,6 +154,9 @@ export function CenterCanvas({
   const [welcomeNewName, setWelcomeNewName] = useState('');
   const [welcomePath, setWelcomePath] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [showBetaMenu, setShowBetaMenu] = useState(false);
+  const [selectedPartRef, setSelectedPartRef] = useState('');
+  const tabButtonRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
   // Real KiCad PCB Mode SVG state (notes.md lines 92 & 104)
   const [pcbSvgData, setPcbSvgData] = useState<{
@@ -308,6 +323,45 @@ export function CenterCanvas({
     setPan({ x: 0, y: 0 });
     onZoomChange(activeTab.schPath, 100);
   };
+
+  const fitToViewport = () => {
+    if (!activeTab) return;
+    const viewport = schematicViewportRef.current;
+    const svgEl = viewport?.querySelector('svg');
+    setPan({ x: 0, y: 0 });
+    if (!viewport || !svgEl) {
+      onZoomChange(activeTab.schPath, 100);
+      return;
+    }
+    const vb = svgEl.viewBox?.baseVal;
+    const rect = viewport.getBoundingClientRect();
+    const availW = Math.max(240, rect.width - 48);
+    const availH = Math.max(200, rect.height - 64);
+    if (vb && vb.width > 0 && vb.height > 0) {
+      const aspect = vb.width / vb.height;
+      // Paper width at 100% equals availW; height at zoom z% is (availW * z/100) / aspect
+      const maxZoomByHeight = Math.floor(((availH * aspect) / availW) * 100);
+      const bestZoom = Math.max(40, Math.min(180, Math.min(100, maxZoomByHeight)));
+      onZoomChange(activeTab.schPath, bestZoom);
+    } else {
+      onZoomChange(activeTab.schPath, 95);
+    }
+  };
+
+  const nudgePan = (dx: number, dy: number) => {
+    setPan((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
+  };
+
+  const handleCloseTabWithFocus = (tabIdx: number, schPath: string) => {
+    const remaining = tabs.filter((t) => t.schPath !== schPath);
+    const fallbackTab = remaining[Math.min(tabIdx, remaining.length - 1)];
+    onCloseTab(schPath);
+    if (fallbackTab) {
+      requestAnimationFrame(() => {
+        tabButtonRefs.current.get(fallbackTab.schPath)?.focus();
+      });
+    }
+  };
   const activeProposal =
     activeTab && pendingProposal && pendingProposal.schPath === activeTab.schPath
       ? pendingProposal
@@ -324,59 +378,112 @@ export function CenterCanvas({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minBlockSize: 0 }}>
-      {/* Multi-Tab Editor Bar */}
+      {/* Multi-Tab Editor Bar (WCAG-compliant sibling select + 24x24 keyboard close) */}
       <div className="editor-tabbar" role="tablist" aria-label="Open KiCad schematics">
-        {tabs.map((tab) => {
+        {tabs.map((tab, tabIdx) => {
           const isActive = tab.schPath === activePath;
           const totalErrs = tab.validation.errorCount;
-          const dotClass =
+          const statusIcon =
+            totalErrs > 0 ? '✕' : tab.kicadOutOfSync ? '↻' : tab.lockedByKicad ? '⚠' : '✓';
+          const statusColor =
             totalErrs > 0
-              ? 'tab-dot-err'
-              : tab.lockedByKicad
-                ? 'tab-dot-warn'
-                : 'tab-dot-ok';
+              ? 'var(--err)'
+              : tab.kicadOutOfSync || tab.lockedByKicad
+                ? 'var(--warn)'
+                : 'var(--ok)';
+          const statusLabel =
+            totalErrs > 0
+              ? `${totalErrs} check issue${totalErrs === 1 ? '' : 's'}`
+              : tab.kicadOutOfSync
+                ? 'KiCad needs reload'
+                : tab.lockedByKicad
+                  ? 'Open in KiCad'
+                  : 'Electrical checks passed';
 
           return (
-            <button
+            <div
               key={tab.schPath}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              className={`editor-tab ${isActive ? 'editor-tab-active' : ''}`}
-              onClick={() => onSelectTab(tab.schPath)}
-              title={tab.schPath}
+              className={`editor-tab-wrap ${isActive ? 'editor-tab-wrap-active' : ''}`}
             >
-              <span className={`tab-dot ${dotClass}`} aria-hidden="true" />
-              <FileCode2 size={13} aria-hidden="true" />
-              <span>{tab.name}.kicad_sch</span>
-              <span
-                role="button"
-                tabIndex={-1}
-                aria-label={`Close ${tab.name}.kicad_sch`}
-                className="tab-close"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCloseTab(tab.schPath);
+              <button
+                ref={(el) => {
+                  tabButtonRefs.current.set(tab.schPath, el);
                 }}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                tabIndex={isActive ? 0 : -1}
+                className={`editor-tab ${isActive ? 'editor-tab-active' : ''}`}
+                onClick={() => onSelectTab(tab.schPath)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    const next = tabs[(tabIdx + 1) % tabs.length];
+                    if (next) {
+                      onSelectTab(next.schPath);
+                      tabButtonRefs.current.get(next.schPath)?.focus();
+                    }
+                  } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    const prev = tabs[(tabIdx - 1 + tabs.length) % tabs.length];
+                    if (prev) {
+                      onSelectTab(prev.schPath);
+                      tabButtonRefs.current.get(prev.schPath)?.focus();
+                    }
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    const first = tabs[0];
+                    if (first) {
+                      onSelectTab(first.schPath);
+                      tabButtonRefs.current.get(first.schPath)?.focus();
+                    }
+                  } else if (e.key === 'End') {
+                    e.preventDefault();
+                    const last = tabs[tabs.length - 1];
+                    if (last) {
+                      onSelectTab(last.schPath);
+                      tabButtonRefs.current.get(last.schPath)?.focus();
+                    }
+                  }
+                }}
+                title={`${tab.name}.kicad_sch — ${statusLabel} (${tab.schPath})`}
               >
-                <X size={12} aria-hidden="true" />
-              </span>
-            </button>
+                <span
+                  aria-hidden="true"
+                  style={{ color: statusColor, fontWeight: 700, fontSize: '0.78rem' }}
+                >
+                  {statusIcon}
+                </span>
+                <FileCode2 size={14} aria-hidden="true" />
+                <span>{tab.name}.kicad_sch</span>
+                <span className="sr-only"> ({statusLabel})</span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Close ${tab.name}.kicad_sch`}
+                title={`Close ${tab.name}.kicad_sch`}
+                className="tab-close"
+                onClick={() => handleCloseTabWithFocus(tabIdx, tab.schPath)}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
           );
         })}
         <button
           type="button"
           className="editor-tab-add"
-          title="Open or create another schematic tab"
+          aria-label="Start a new design or open schematic"
+          title="Start a new design or open another schematic"
           onClick={onOpenNewProjectPrompt}
         >
-          <Plus size={15} aria-hidden="true" />
+          <Plus size={16} aria-hidden="true" />
         </button>
       </div>
 
       {/* Active Tab Toolbar */}
       {activeTab && (
-        <div className="canvas-toolbar">
+        <div className="canvas-toolbar" role="toolbar" aria-label="Schematic canvas tools">
           <div className="btn-row">
             {activeTab.svg.files.length > 1 && (
               <select
@@ -395,10 +502,75 @@ export function CenterCanvas({
                 ))}
               </select>
             )}
-            <span className="muted">
+
+            {/* Find Part quick lookup */}
+            {(() => {
+              const nonPowerParts = activeTab.symbols.filter((s) => !s.isPower);
+              const foundPart = selectedPartRef
+                ? nonPowerParts.find((p) => p.ref === selectedPartRef) ?? null
+                : null;
+              return (
+                <>
+                  <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                    <Search
+                      size={13}
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        insetInlineStart: 8,
+                        color: 'var(--text-muted)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <select
+                      id="canvas-find-part"
+                      name="findPart"
+                      aria-label="Find part in schematic"
+                      className="select-sm"
+                      style={{
+                        inlineSize: 'auto',
+                        minInlineSize: 130,
+                        maxInlineSize: 190,
+                        paddingInlineStart: 26,
+                      }}
+                      value={selectedPartRef}
+                      onChange={(e) => setSelectedPartRef(e.target.value)}
+                    >
+                      <option value="">Find part ({nonPowerParts.length})…</option>
+                      {nonPowerParts.map((p) => (
+                        <option key={p.ref} value={p.ref}>
+                          {p.ref} · {p.value}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {foundPart && (
+                    <span className="badge badge-info mono">
+                      {foundPart.ref} ({foundPart.value}) · {foundPart.libId.split(':')[1] ?? foundPart.libId}
+                      <button
+                        type="button"
+                        aria-label="Clear selected part"
+                        style={{
+                          border: 0,
+                          background: 'transparent',
+                          color: 'inherit',
+                          cursor: 'pointer',
+                          padding: 0,
+                          display: 'inline-flex',
+                        }}
+                        onClick={() => setSelectedPartRef('')}
+                      >
+                        <X size={11} aria-hidden="true" />
+                      </button>
+                    </span>
+                  )}
+                </>
+              );
+            })()}
+
+            <span className="muted" title={`Rendered via kicad-cli in ${activeTab.svg.durationMs} ms`}>
               <strong>{activeTab.symbols.filter((s) => !s.isPower).length}</strong> parts ·{' '}
-              <strong>{activeTab.wireCount}</strong> wires · rendered in{' '}
-              {activeTab.svg.durationMs} ms
+              <strong>{activeTab.wireCount}</strong> wires
             </span>
             {activeTab.lastSyncNote && (
               <span className="badge badge-ok">{activeTab.lastSyncNote}</span>
@@ -406,75 +578,93 @@ export function CenterCanvas({
           </div>
 
           <div className="btn-row">
-            <div
-              className="btn-row"
-              role="group"
-              aria-label="Canvas workspace mode"
-              style={{
-                background: 'var(--bg-app)',
-                padding: 2,
-                borderRadius: 'var(--radius-xs)',
-                border: '1px solid var(--border-subtle)',
-                gap: 2,
-              }}
-            >
-              <button
-                type="button"
-                className={`btn ${viewMode === 'schematic' ? 'btn-primary' : ''}`}
-                style={{ fontSize: '0.71rem', padding: '2px 7px' }}
-                onClick={() => onViewModeChange('schematic')}
-              >
-                <FileCode2 size={11} aria-hidden="true" /> Schematic
-              </button>
+            {/* Compact Beta Modes menu (keeps active schematic toolbar uncluttered) */}
+            <div style={{ position: 'relative' }}>
               <button
                 type="button"
                 className="btn"
-                style={{ fontSize: '0.71rem', padding: '2px 7px', opacity: 0.45, cursor: 'not-allowed' }}
-                disabled
-                title="Board Preview is temporarily paused while core schematic features mature"
+                aria-haspopup="menu"
+                aria-expanded={showBetaMenu}
+                title="Paused beta workspace modes (Board Preview, PCB Mode, Breadboard)"
+                onClick={() => setShowBetaMenu((v) => !v)}
               >
-                <Columns2 size={11} aria-hidden="true" /> Board Preview
+                <FlaskConical size={13} aria-hidden="true" />
+                <span>Beta</span>
+                <ChevronDown size={12} aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                className="btn"
-                style={{ fontSize: '0.71rem', padding: '2px 7px', opacity: 0.45, cursor: 'not-allowed' }}
-                disabled
-                title="PCB Mode is temporarily paused while core schematic features mature"
-              >
-                <Layers size={11} aria-hidden="true" /> PCB Mode
-              </button>
-              <button
-                type="button"
-                className="btn"
-                style={{ fontSize: '0.71rem', padding: '2px 7px', opacity: 0.45, cursor: 'not-allowed' }}
-                disabled
-                title="Breadboard Guide is temporarily paused while core schematic features mature"
-              >
-                <Wrench size={11} aria-hidden="true" /> Breadboard
-              </button>
+              {showBetaMenu && (
+                <div
+                  role="menu"
+                  className="section-card"
+                  style={{
+                    position: 'absolute',
+                    insetInlineEnd: 0,
+                    top: 'calc(100% + 4px)',
+                    zIndex: 30,
+                    minInlineSize: 220,
+                    background: 'var(--bg-elevated)',
+                    borderColor: 'var(--control-border)',
+                    boxShadow: 'var(--shadow-md)',
+                    gap: 4,
+                  }}
+                >
+                  <div className="muted" style={{ fontSize: '0.74rem', padding: '2px 4px' }}>
+                    Paused while core schematic workflows mature:
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled
+                    className="btn"
+                    style={{ justifyContent: 'flex-start', opacity: 0.55 }}
+                  >
+                    <Columns2 size={13} aria-hidden="true" /> Board Preview (Paused)
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled
+                    className="btn"
+                    style={{ justifyContent: 'flex-start', opacity: 0.55 }}
+                  >
+                    <Layers size={13} aria-hidden="true" /> PCB Mode (Paused)
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled
+                    className="btn"
+                    style={{ justifyContent: 'flex-start', opacity: 0.55 }}
+                  >
+                    <Wrench size={13} aria-hidden="true" /> Breadboard Guide (Paused)
+                  </button>
+                </div>
+              )}
             </div>
+
             <button
               type="button"
               className="btn btn-icon"
+              aria-label="Refresh schematic from disk"
               title="Refresh schematic from disk"
               disabled={busy}
               onClick={() => onRefreshTab(activeTab.schPath)}
             >
-              <RefreshCw size={13} aria-hidden="true" />
+              <RefreshCw size={15} aria-hidden="true" />
             </button>
             <button
               type="button"
               className="btn btn-icon"
               aria-label="Zoom out"
+              title="Zoom out (-)"
               onClick={() => onZoomChange(activeTab.schPath, Math.max(25, activeTab.zoomPct - 20))}
             >
-              <ZoomOut size={13} aria-hidden="true" />
+              <ZoomOut size={15} aria-hidden="true" />
             </button>
             <button
               type="button"
               className="btn mono"
-              title="Reset zoom to 100% and recenter pan"
+              title="Reset zoom to 100% and recenter (0)"
               onClick={resetView}
             >
               {activeTab.zoomPct}%
@@ -483,17 +673,18 @@ export function CenterCanvas({
               type="button"
               className="btn btn-icon"
               aria-label="Zoom in"
+              title="Zoom in (+)"
               onClick={() => onZoomChange(activeTab.schPath, Math.min(400, activeTab.zoomPct + 20))}
             >
-              <ZoomIn size={13} aria-hidden="true" />
+              <ZoomIn size={15} aria-hidden="true" />
             </button>
             <button
               type="button"
-              className="btn btn-icon"
-              title="Fit to viewport (100% & center)"
-              onClick={resetView}
+              className="btn"
+              title="Fit entire schematic cleanly inside viewport (F)"
+              onClick={fitToViewport}
             >
-              <Maximize2 size={13} aria-hidden="true" />
+              <Maximize2 size={14} aria-hidden="true" /> Fit
             </button>
           </div>
         </div>
@@ -750,12 +941,43 @@ export function CenterCanvas({
             <div className="section-card">
               <div className="section-title">
                 <span className="btn-row">
-                  <Sparkles size={14} aria-hidden="true" /> Generate Real KiCad Schematic from Prompt
+                  <Sparkles size={15} aria-hidden="true" /> Start a circuit from prompt
                 </span>
-                <span className={`badge ${geminiConfigured ? 'badge-ok' : 'badge-err'}`}>
-                  {geminiConfigured ? 'Live Gemini Ready' : 'GEMINI_API_KEY Unset'}
-                </span>
+                <button
+                  type="button"
+                  className={`badge ${
+                    geminiQuota.exhausted
+                      ? 'badge-quota-err'
+                      : geminiConfigured
+                        ? 'badge-ok'
+                        : 'badge-quota-err'
+                  }`}
+                  style={{ border: 0, cursor: 'pointer' }}
+                  title={
+                    geminiQuota.exhausted
+                      ? 'Gemini quota reached — click to open Settings and switch API key'
+                      : geminiConfigured
+                        ? 'Gemini API configured and ready'
+                        : 'GEMINI_API_KEY not set — click to configure in Settings'
+                  }
+                  onClick={() => onOpenSettings?.()}
+                >
+                  {geminiQuota.exhausted
+                    ? '✕ Gemini Quota Exceeded — Update Key'
+                    : geminiConfigured
+                      ? '✓ Live Gemini Ready'
+                      : '✕ GEMINI_API_KEY Unset'}
+                </button>
               </div>
+              {geminiQuota.exhausted && (
+                <div className="banner-err" role="alert" style={{ fontSize: '0.8rem' }}>
+                  <span>
+                    <strong>API Quota Exhausted:</strong> Your current Gemini API key reached its
+                    token/rate limit ({geminiQuota.updatedAt ?? 'just now'}). Open Settings to
+                    enter another key or wait for quota reset.
+                  </span>
+                </div>
+              )}
               <textarea
                 id="welcome-generate-prompt"
                 name="welcomePrompt"
@@ -1250,13 +1472,43 @@ export function CenterCanvas({
           >
             <div
               ref={schematicViewportRef}
+              tabIndex={0}
+              role="region"
+              aria-label={`Schematic canvas for ${activeTab.name}. Use arrow keys to pan, plus and minus to zoom, F to fit, 0 to reset.`}
               className={`schematic-pan-surface ${isPanning ? 'is-panning' : ''}`}
-              title="Scroll mouse wheel to zoom · Drag to pan · Double-click to reset view"
+              title="Scroll mouse wheel to zoom · Drag or use Arrow keys to pan · Double-click to reset view"
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               onDoubleClick={resetView}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  nudgePan(48, 0);
+                } else if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  nudgePan(-48, 0);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  nudgePan(0, 48);
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  nudgePan(0, -48);
+                } else if (e.key === '+' || e.key === '=') {
+                  e.preventDefault();
+                  onZoomChange(activeTab.schPath, Math.min(400, activeTab.zoomPct + 20));
+                } else if (e.key === '-') {
+                  e.preventDefault();
+                  onZoomChange(activeTab.schPath, Math.max(25, activeTab.zoomPct - 20));
+                } else if (e.key === '0') {
+                  e.preventDefault();
+                  resetView();
+                } else if (e.key.toLowerCase() === 'f') {
+                  e.preventDefault();
+                  fitToViewport();
+                }
+              }}
             >
               <div
                 className="canvas-paper"
@@ -1275,8 +1527,66 @@ export function CenterCanvas({
               >
                 <div dangerouslySetInnerHTML={{ __html: currentSvg.svg }} />
               </div>
+              <div
+                className="btn-row"
+                role="group"
+                aria-label="Single-pointer canvas pan controls"
+                style={{
+                  position: 'absolute',
+                  insetBlockEnd: 12,
+                  insetInlineEnd: 12,
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--control-border)',
+                  borderRadius: 'var(--radius-sm)',
+                  padding: 3,
+                  gap: 2,
+                  boxShadow: 'var(--shadow-sm)',
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  style={{ inlineSize: 28, blockSize: 28, border: 0 }}
+                  aria-label="Pan left"
+                  title="Pan left"
+                  onClick={() => nudgePan(64, 0)}
+                >
+                  <ArrowLeft size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  style={{ inlineSize: 28, blockSize: 28, border: 0 }}
+                  aria-label="Pan up"
+                  title="Pan up"
+                  onClick={() => nudgePan(0, 64)}
+                >
+                  <ArrowUp size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  style={{ inlineSize: 28, blockSize: 28, border: 0 }}
+                  aria-label="Pan down"
+                  title="Pan down"
+                  onClick={() => nudgePan(0, -64)}
+                >
+                  <ArrowDown size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  style={{ inlineSize: 28, blockSize: 28, border: 0 }}
+                  aria-label="Pan right"
+                  title="Pan right"
+                  onClick={() => nudgePan(-64, 0)}
+                >
+                  <ArrowRight size={13} aria-hidden="true" />
+                </button>
+              </div>
               <div className="canvas-nav-hint" aria-hidden="true">
-                Scroll to zoom · Drag to pan · Double-click to reset
+                Scroll to zoom · Drag or Arrow keys to pan · F to fit
               </div>
             </div>
 

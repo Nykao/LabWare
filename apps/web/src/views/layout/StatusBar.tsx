@@ -17,12 +17,14 @@ import type {
   AgentMode,
   AiEffortLevel,
   BottomPanelTab,
+  GeminiQuotaStatus,
   IdeTheme,
   OpenSchematicTab,
 } from '../../types/ide';
 
 interface StatusBarProps {
   health: LabWareHealthResponse | null;
+  geminiQuota: GeminiQuotaStatus;
   activeTab: OpenSchematicTab | null;
   totalErrors: number;
   totalWarnings: number;
@@ -36,10 +38,12 @@ interface StatusBarProps {
   onToggleBottom: () => void;
   onToggleTheme: () => void;
   onToggleRight: () => void;
+  onOpenShortcuts: () => void;
 }
 
 export function StatusBar({
   health,
+  geminiQuota,
   activeTab,
   totalErrors,
   totalWarnings,
@@ -53,6 +57,7 @@ export function StatusBar({
   onToggleBottom,
   onToggleTheme,
   onToggleRight,
+  onOpenShortcuts,
 }: StatusBarProps) {
   return (
     <footer className="ide-statusbar">
@@ -140,33 +145,61 @@ export function StatusBar({
         <button
           type="button"
           className="status-bar-btn"
+          title="Keyboard shortcuts (?)"
+          onClick={onOpenShortcuts}
+        >
+          <span>Shortcuts (?)</span>
+        </button>
+
+        <button
+          type="button"
+          className="status-bar-btn"
           title="Toggle Dark / Light Theme"
           onClick={onToggleTheme}
         >
           {theme === 'dark' ? (
             <>
-              <Sun size={12} aria-hidden="true" /> Light
+              <Sun size={13} aria-hidden="true" /> Light
             </>
           ) : (
             <>
-              <Moon size={12} aria-hidden="true" /> Dark
+              <Moon size={13} aria-hidden="true" /> Dark
             </>
           )}
         </button>
 
         <button type="button" className="status-bar-btn" onClick={onToggleRight}>
-          <Bot size={12} aria-hidden="true" />
-          <span>Agent: {agentMode.toUpperCase()}</span>
+          <Bot size={13} aria-hidden="true" />
+          <span>Agent: {agentMode === 'ask' ? 'ASK' : 'AUTO'}</span>
         </button>
 
-        <span className="status-bar-btn" style={{ cursor: 'default' }}>
+        <button
+          type="button"
+          className={`status-bar-btn ${
+            geminiQuota.exhausted || !health?.gemini.configured ? 'badge-quota-err' : ''
+          }`}
+          style={{
+            borderRadius: 999,
+            padding: '2px 9px',
+          }}
+          title={
+            geminiQuota.exhausted
+              ? `Gemini API quota exhausted (${geminiQuota.updatedAt ?? 'recent'}). Click to open Settings and update your API key.`
+              : !health?.gemini.configured
+                ? 'GEMINI_API_KEY not configured. Click to open Settings.'
+                : `Gemini Ready: ${selectedModel || health.gemini.model} (${selectedEffort}). Click to open Settings.`
+          }
+          onClick={() => onOpenSidebarView('settings')}
+        >
           <Sparkles size={12} aria-hidden="true" />
           <span>
-            {health?.gemini.configured
-              ? `${selectedModel || health.gemini.model} (${selectedEffort})`
-              : 'Gemini unset'}
+            {geminiQuota.exhausted
+              ? '✕ Gemini Quota Exceeded'
+              : health?.gemini.configured
+                ? `${selectedModel || health.gemini.model} (${selectedEffort})`
+                : '✕ Gemini API Unset'}
           </span>
-        </span>
+        </button>
       </div>
     </footer>
   );

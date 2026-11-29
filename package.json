@@ -1,0 +1,26 @@
+{
+  "name": "labware-studio",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev": "pnpm --filter @labware/core build && pnpm --parallel --stream -r dev",
+    "build": "pnpm --filter @labware/core build && pnpm --filter @labware/server build && pnpm --filter @labware/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:live-gemini": "LIVE_GEMINI=1 vitest run apps/server/tests/liveGemini.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "@google/genai",
+      "protobufjs"
+    ]
+  }
+}

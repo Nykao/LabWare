@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+apps/server/.env
+*.tsbuildinfo
+coverage/
+.DS_Store
+*.log
+.labware-debug.jsonl
+.labware-last-run.json

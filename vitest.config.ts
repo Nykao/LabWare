@@ -3,9 +3,16 @@ import path from 'node:path';
 
 export default defineConfig({
   resolve: {
-    alias: {
-      '@labware/core': path.resolve(__dirname, 'packages/core/src/index.ts'),
-    },
+    alias: [
+      {
+        find: '@labware/core/contracts',
+        replacement: path.resolve(__dirname, 'packages/core/src/contracts/index.ts'),
+      },
+      {
+        find: '@labware/core',
+        replacement: path.resolve(__dirname, 'packages/core/src/index.ts'),
+      },
+    ],
   },
   test: {
     include: [

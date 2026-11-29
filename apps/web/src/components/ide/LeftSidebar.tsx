@@ -11,13 +11,16 @@ import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   ExternalLink,
   FileCode2,
+  FileText,
+  Folder,
   FolderOpen,
   FolderPlus,
   History,
-  Layers,
   Lock,
   Plus,
   RefreshCw,
@@ -36,6 +39,7 @@ import type {
   VoiceSettings,
 } from '../../types/ide';
 import { BeginnerGuideView } from './BeginnerGuideView';
+import { ProjectNotesView } from './ProjectNotesView';
 import { SettingsView } from './SettingsView';
 
 interface LeftSidebarProps {
@@ -100,6 +104,7 @@ export function LeftSidebar({
   onRestoreSnapshot,
 }: LeftSidebarProps) {
   const [newName, setNewName] = useState('');
+  const [showNewProjectInput, setShowNewProjectInput] = useState(false);
   const [customPath, setCustomPath] = useState('');
   const [addingInProject, setAddingInProject] = useState<{
     projectDir: string;
@@ -128,17 +133,20 @@ export function LeftSidebar({
     });
   };
 
-  // Selected project for inline editable Project Description & Notes (notes.md line 107)
-  const [selectedProjectDir, setSelectedProjectDir] = useState<string | null>(null);
-  const [notesDraftByDir, setNotesDraftByDir] = useState<Record<string, string>>({});
-  const [savingNotesDir, setSavingNotesDir] = useState<string | null>(null);
-  const [savedNotesDir, setSavedNotesDir] = useState<string | null>(null);
+  // Collapsible hierarchy tree expansion state per project folder (New_2 line 118)
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    if (activeTab?.projectDir && !selectedProjectDir) {
-      setSelectedProjectDir(activeTab.projectDir);
+    if (activeTab?.projectDir) {
+      setExpandedDirs((prev) =>
+        prev[activeTab.projectDir] ? prev : { ...prev, [activeTab.projectDir]: true },
+      );
     }
-  }, [activeTab?.projectDir, selectedProjectDir]);
+  }, [activeTab?.projectDir]);
+
+  const toggleProjectExpand = (projectDir: string) => {
+    setExpandedDirs((prev) => ({ ...prev, [projectDir]: !(prev[projectDir] ?? false) }));
+  };
 
   const trimmedProjectFilter = projectFilter.trim().toLowerCase();
   const filteredProjects = trimmedProjectFilter
@@ -218,6 +226,7 @@ export function LeftSidebar({
     symbols: 'Real KiCad Symbols',
     history: 'Snapshot History',
     learn: 'Beginner Guide',
+    notes: 'Project Notes',
     settings: 'Settings & Rules',
     status: 'Environment & Gates',
   };
@@ -229,14 +238,25 @@ export function LeftSidebar({
       <div className="pane-header">
         <span>{titleByView[view]}</span>
         {view === 'explorer' && (
-          <button
-            type="button"
-            className="btn btn-icon"
-            title="Refresh workspace projects"
-            onClick={onRefreshProjects}
-          >
-            <RefreshCw size={13} aria-hidden="true" />
-          </button>
+          <div className="btn-row" style={{ gap: 3 }}>
+            <button
+              type="button"
+              className={`btn btn-icon ${showNewProjectInput ? 'btn-icon-active' : ''}`}
+              title="Create new KiCad project"
+              aria-label="Create new KiCad project"
+              onClick={() => setShowNewProjectInput((v) => !v)}
+            >
+              <FolderPlus size={13} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="btn btn-icon"
+              title="Refresh workspace projects"
+              onClick={onRefreshProjects}
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+            </button>
+          </div>
         )}
         {view === 'status' && (
           <button
@@ -253,53 +273,69 @@ export function LeftSidebar({
       <div className="pane-scroll">
         {view === 'explorer' && (
           <>
-            <div className="section-card">
-              <div className="section-title">
-                <span className="btn-row">
-                  <FolderPlus size={13} aria-hidden="true" /> New KiCad Project
-                </span>
-              </div>
-              <div className="btn-row" style={{ flexWrap: 'nowrap' }}>
-                <input
-                  id="sidebar-new-project-name"
-                  name="newProjectName"
-                  type="text"
-                  className="input-sm"
-                  aria-label="New KiCad project name"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && newName.trim()) {
+            {/* Compact icon-triggered New Project input (New_2 line 119) */}
+            {showNewProjectInput && (
+              <div className="section-card" style={{ gap: 6, borderColor: 'var(--accent)' }}>
+                <div className="row-between" style={{ fontSize: '0.72rem' }}>
+                  <strong>New KiCad Project</strong>
+                  <button
+                    type="button"
+                    className="btn btn-icon"
+                    style={{ inlineSize: 20, blockSize: 20 }}
+                    title="Close"
+                    onClick={() => setShowNewProjectInput(false)}
+                  >
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="btn-row" style={{ flexWrap: 'nowrap' }}>
+                  <input
+                    id="sidebar-new-project-name"
+                    name="newProjectName"
+                    type="text"
+                    autoFocus
+                    className="input-sm"
+                    aria-label="New KiCad project name"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newName.trim()) {
+                        onCreateProject(newName.trim());
+                        setNewName('');
+                        setShowNewProjectInput(false);
+                      } else if (e.key === 'Escape') {
+                        setShowNewProjectInput(false);
+                      }
+                    }}
+                    placeholder="my-circuit-project"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy || !newName.trim()}
+                    onClick={() => {
                       onCreateProject(newName.trim());
                       setNewName('');
-                    }
-                  }}
-                  placeholder="project-name"
-                />
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busy || !newName.trim()}
-                  onClick={() => {
-                    onCreateProject(newName.trim());
-                    setNewName('');
-                  }}
-                >
-                  <Plus size={13} aria-hidden="true" />
-                </button>
+                      setShowNewProjectInput(false);
+                    }}
+                  >
+                    <Plus size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="mono muted" style={{ fontSize: '0.66rem', wordBreak: 'break-all' }}>
+                  {workspaceDir}
+                </div>
               </div>
-              <div className="mono muted" style={{ fontSize: '0.68rem', wordBreak: 'break-all' }}>
-                {workspaceDir}
-              </div>
-            </div>
+            )}
 
-            <div className="section-card">
+            {/* Collapsible Project File-Hierarchy Tree (New_2 line 118) */}
+            <div className="section-card" style={{ gap: 6 }}>
               <div className="section-title">
                 <span>
-                  Workspace Projects (
+                  Projects (
                   {trimmedProjectFilter || showAllProjects
                     ? `${filteredProjects.length}/${projects.length}`
-                    : `${Math.min(3, projects.length)} of ${projects.length}`}
+                    : `${Math.min(3, projects.length)}/${projects.length}`}
                   )
                 </span>
                 {projects.length > 3 && !trimmedProjectFilter && (
@@ -309,7 +345,7 @@ export function LeftSidebar({
                     style={{ fontSize: '0.65rem', padding: '1px 6px' }}
                     onClick={toggleShowAllProjects}
                   >
-                    {showAllProjects ? 'Show last 3' : `Show all (${projects.length})`}
+                    {showAllProjects ? 'Last 3' : `All (${projects.length})`}
                   </button>
                 )}
               </div>
@@ -324,7 +360,7 @@ export function LeftSidebar({
                     aria-label="Filter workspace projects"
                     value={projectFilter}
                     onChange={(e) => setProjectFilter(e.target.value)}
-                    placeholder="Filter projects or notes…"
+                    placeholder="Filter projects…"
                   />
                   {projectFilter && (
                     <button
@@ -340,14 +376,17 @@ export function LeftSidebar({
                 </div>
               )}
               {projects.length === 0 ? (
-                <div className="muted">No projects in workspace yet. Create one above.</div>
+                <div className="muted" style={{ fontSize: '0.73rem' }}>
+                  No projects yet. Click the <FolderPlus size={11} style={{ verticalAlign: 'middle' }} />{' '}
+                  icon above to create one.
+                </div>
               ) : filteredProjects.length === 0 ? (
                 <div className="muted" style={{ fontSize: '0.73rem' }}>
                   No projects match &ldquo;{projectFilter}&rdquo;.
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {filteredProjects.map((p) => {
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {filteredProjects.map((p, idx) => {
                     const schList =
                       p.schematics && p.schematics.length > 0
                         ? p.schematics
@@ -360,23 +399,35 @@ export function LeftSidebar({
                               lockedByKicad: p.lockedByKicad,
                             },
                           ];
-                    const pcbList = p.pcbs ?? [];
                     const isAddingHere = addingInProject?.projectDir === p.projectDir;
-                    const isSelectedForNotes = selectedProjectDir === p.projectDir;
-                    const currentNoteDraft =
-                      notesDraftByDir[p.projectDir] !== undefined
-                        ? notesDraftByDir[p.projectDir]!
-                        : (p.notes ?? '');
-                    const hasUnsavedNotes = currentNoteDraft !== (p.notes ?? '');
+                    const isProjectActive = activeTab?.projectDir === p.projectDir;
+                    const isExpanded =
+                      expandedDirs[p.projectDir] !== undefined
+                        ? expandedDirs[p.projectDir]!
+                        : isProjectActive || idx === 0;
 
                     return (
-                      <div key={p.projectDir} className="project-tree-card">
-                        <div className="row-between" style={{ gap: 4 }}>
+                      <div
+                        key={p.projectDir}
+                        style={{
+                          borderRadius: 'var(--radius-xs)',
+                          background: isProjectActive ? 'rgba(88, 166, 255, 0.06)' : 'transparent',
+                        }}
+                      >
+                        {/* Folder Tree Row */}
+                        <div
+                          className="row-between"
+                          style={{
+                            padding: '4px 4px',
+                            gap: 4,
+                            borderRadius: 'var(--radius-xs)',
+                          }}
+                        >
                           <button
                             type="button"
                             className="btn-row"
                             style={{
-                              gap: 5,
+                              gap: 4,
                               minInlineSize: 0,
                               fontSize: '0.75rem',
                               background: 'transparent',
@@ -387,270 +438,174 @@ export function LeftSidebar({
                               flex: 1,
                               justifyContent: 'flex-start',
                             }}
-                            title={`Click to view/edit notes for ${p.name}`}
-                            onClick={() =>
-                              setSelectedProjectDir((cur) =>
-                                cur === p.projectDir ? null : p.projectDir,
-                              )
-                            }
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleProjectExpand(p.projectDir)}
                           >
-                            <FolderOpen
-                              size={12}
-                              style={{
-                                color: isSelectedForNotes ? 'var(--accent)' : undefined,
-                                flexShrink: 0,
-                              }}
-                              aria-hidden="true"
-                            />
+                            {isExpanded ? (
+                              <ChevronDown size={13} style={{ flexShrink: 0 }} aria-hidden="true" />
+                            ) : (
+                              <ChevronRight size={13} style={{ flexShrink: 0 }} aria-hidden="true" />
+                            )}
+                            {isExpanded ? (
+                              <FolderOpen
+                                size={13}
+                                style={{ color: isProjectActive ? 'var(--accent)' : undefined, flexShrink: 0 }}
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Folder size={13} style={{ flexShrink: 0 }} aria-hidden="true" />
+                            )}
                             <strong
                               style={{
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
                               }}
+                              title={p.name}
                             >
                               {p.name}
                             </strong>
                           </button>
-                          <div className="btn-row" style={{ gap: 3, flexWrap: 'nowrap' }}>
-                            <button
-                              type="button"
-                              className={`btn ${isSelectedForNotes ? 'btn-primary' : ''}`}
-                              style={{ fontSize: '0.64rem', padding: '1px 5px' }}
-                              title={`Open editable notes & AI next steps for ${p.name}`}
-                              onClick={() =>
-                                setSelectedProjectDir((cur) =>
-                                  cur === p.projectDir ? null : p.projectDir,
-                                )
-                              }
-                            >
-                              {p.notes?.trim() ? 'Notes •' : 'Notes'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn"
-                              style={{ fontSize: '0.64rem', padding: '1px 5px' }}
-                              title={`Add another .kicad_sch to ${p.name}`}
-                              onClick={() => {
-                                setAddingInProject({ projectDir: p.projectDir, kind: 'sch' });
-                                setSubFileName('');
-                              }}
-                            >
-                              + Sch
-                            </button>
-                            <button
-                              type="button"
-                              className="btn"
-                              style={{ fontSize: '0.64rem', padding: '1px 5px' }}
-                              title={`Add a .kicad_pcb board to ${p.name}`}
-                              onClick={() => {
-                                setAddingInProject({ projectDir: p.projectDir, kind: 'pcb' });
-                                setSubFileName('');
-                              }}
-                            >
-                              + PCB
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Editable Project Description & Notes (shown on clicking project name — notes.md line 107) */}
-                        {isSelectedForNotes && (
-                          <div
-                            style={{
-                              marginTop: 6,
-                              padding: '6px 7px',
-                              borderRadius: 'var(--radius-xs)',
-                              background: 'var(--bg-app)',
-                              border: '1px solid var(--border-subtle)',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 5,
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ fontSize: '0.63rem', padding: '1px 5px', flexShrink: 0 }}
+                            title={`Add another .kicad_sch to ${p.name}`}
+                            onClick={() => {
+                              setExpandedDirs((prev) => ({ ...prev, [p.projectDir]: true }));
+                              setAddingInProject({ projectDir: p.projectDir, kind: 'sch' });
+                              setSubFileName('');
                             }}
                           >
-                            <div className="row-between" style={{ fontSize: '0.68rem' }}>
-                              <strong>Project Notes &amp; Next Steps</strong>
-                              <span className="muted mono">
-                                {schList.length} sch · {pcbList.length} pcb
-                              </span>
-                            </div>
-                            <textarea
-                              id={`project-notes-${p.name}`}
-                              name="projectNotes"
-                              aria-label={`Notes for ${p.name}`}
-                              className="input-sm"
-                              rows={3}
-                              style={{ fontSize: '0.71rem', resize: 'vertical', lineHeight: 1.4 }}
-                              value={currentNoteDraft}
-                              onChange={(e) =>
-                                setNotesDraftByDir((prev) => ({
-                                  ...prev,
-                                  [p.projectDir]: e.target.value,
-                                }))
-                              }
-                              placeholder="What you built, bench notes, or what to add next (AI reads these notes)…"
-                            />
-                            <div className="row-between" style={{ gap: 4, flexWrap: 'wrap' }}>
-                              <div className="btn-row" style={{ gap: 4 }}>
+                            + Sch
+                          </button>
+                        </div>
+
+                        {/* Indented Tree Children */}
+                        {isExpanded && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 2,
+                              marginLeft: 12,
+                              paddingLeft: 8,
+                              borderLeft: '1px solid var(--border-subtle)',
+                              paddingBottom: 4,
+                            }}
+                          >
+                            {isAddingHere && (
+                              <div className="btn-row" style={{ flexWrap: 'nowrap', marginBottom: 4 }}>
+                                <input
+                                  id={`add-subfile-${p.name}`}
+                                  name="subFileName"
+                                  aria-label="New schematic file name"
+                                  type="text"
+                                  className="input-sm"
+                                  style={{ padding: '3px 6px', fontSize: '0.71rem' }}
+                                  value={subFileName}
+                                  onChange={(e) => setSubFileName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && subFileName.trim()) {
+                                      onAddSchematicToProject(p.projectDir, subFileName.trim());
+                                      setAddingInProject(null);
+                                      setSubFileName('');
+                                    } else if (e.key === 'Escape') {
+                                      setAddingInProject(null);
+                                    }
+                                  }}
+                                  placeholder="e.g. power-stage"
+                                />
                                 <button
                                   type="button"
                                   className="btn btn-primary"
-                                  style={{ fontSize: '0.66rem', padding: '2px 7px' }}
-                                  disabled={savingNotesDir === p.projectDir || !hasUnsavedNotes}
-                                  onClick={async () => {
-                                    setSavingNotesDir(p.projectDir);
-                                    try {
-                                      await onSaveProjectNotes(p.schPath, currentNoteDraft);
-                                      setSavedNotesDir(p.projectDir);
-                                      setTimeout(() => {
-                                        setSavedNotesDir((cur) =>
-                                          cur === p.projectDir ? null : cur,
-                                        );
-                                      }, 2000);
-                                    } finally {
-                                      setSavingNotesDir(null);
-                                    }
+                                  style={{ padding: '3px 6px', fontSize: '0.69rem' }}
+                                  disabled={busy || !subFileName.trim()}
+                                  onClick={() => {
+                                    onAddSchematicToProject(p.projectDir, subFileName.trim());
+                                    setAddingInProject(null);
+                                    setSubFileName('');
                                   }}
                                 >
-                                  {savingNotesDir === p.projectDir ? 'Saving…' : 'Save Notes'}
+                                  Add
                                 </button>
                                 <button
                                   type="button"
-                                  className="btn"
-                                  style={{ fontSize: '0.66rem', padding: '2px 7px' }}
-                                  disabled={busy}
-                                  title="Ask LabWare AI to review your project status & notes and propose concrete next steps"
-                                  onClick={() =>
-                                    onSuggestNextStepsFromNotes(p.schPath, currentNoteDraft)
-                                  }
+                                  className="btn btn-icon"
+                                  style={{ inlineSize: 22, blockSize: 22 }}
+                                  title="Cancel"
+                                  onClick={() => setAddingInProject(null)}
                                 >
-                                  <Sparkles size={10} aria-hidden="true" /> AI Next Steps
+                                  <X size={11} aria-hidden="true" />
                                 </button>
                               </div>
-                              {savedNotesDir === p.projectDir && (
-                                <span style={{ fontSize: '0.65rem', color: 'var(--ok)' }}>
-                                  Saved ✓
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        )}
+                            )}
 
-                        {isAddingHere && (
-                          <div className="btn-row" style={{ flexWrap: 'nowrap', marginTop: 4 }}>
-                            <input
-                              id={`add-subfile-${p.name}`}
-                              name="subFileName"
-                              aria-label={
-                                addingInProject.kind === 'sch'
-                                  ? 'New schematic file name'
-                                  : 'New PCB file name'
-                              }
-                              type="text"
-                              className="input-sm"
-                              style={{ padding: '3px 6px', fontSize: '0.71rem' }}
-                              value={subFileName}
-                              onChange={(e) => setSubFileName(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && subFileName.trim()) {
-                                  if (addingInProject.kind === 'sch') {
-                                    onAddSchematicToProject(p.projectDir, subFileName.trim());
-                                  } else {
-                                    onAddPcbToProject(p.projectDir, subFileName.trim());
-                                  }
-                                  setAddingInProject(null);
-                                  setSubFileName('');
-                                } else if (e.key === 'Escape') {
-                                  setAddingInProject(null);
-                                }
-                              }}
-                              placeholder={
-                                addingInProject.kind === 'sch'
-                                  ? 'e.g. power-stage'
-                                  : 'e.g. main-board'
-                              }
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-primary"
-                              style={{ padding: '3px 6px', fontSize: '0.69rem' }}
-                              disabled={busy || !subFileName.trim()}
-                              onClick={() => {
-                                if (addingInProject.kind === 'sch') {
-                                  onAddSchematicToProject(p.projectDir, subFileName.trim());
-                                } else {
-                                  onAddPcbToProject(p.projectDir, subFileName.trim());
-                                }
-                                setAddingInProject(null);
-                                setSubFileName('');
-                              }}
-                            >
-                              Add
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-icon"
-                              style={{ inlineSize: 22, blockSize: 22 }}
-                              title="Cancel"
-                              onClick={() => setAddingInProject(null)}
-                            >
-                              <X size={11} aria-hidden="true" />
-                            </button>
-                          </div>
-                        )}
-
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
-                          {schList.map((sf) => {
-                            const isActive = activeTab?.schPath === sf.schPath;
-                            const isOpen = openSchPaths.includes(sf.schPath);
-                            return (
-                              <button
-                                key={sf.schPath}
-                                type="button"
-                                className={`list-item-btn ${isActive ? 'list-item-btn-active' : ''}`}
-                                style={{ padding: '4px 6px' }}
-                                onClick={() => onOpenSchematic(sf.schPath)}
-                              >
-                                <div className="row-between">
-                                  <span className="btn-row" style={{ gap: 5, minInlineSize: 0 }}>
-                                    <FileCode2 size={12} aria-hidden="true" />
-                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.74rem' }}>
-                                      {sf.name}.kicad_sch
+                            {schList.map((sf) => {
+                              const isActive = activeTab?.schPath === sf.schPath;
+                              const isOpen = openSchPaths.includes(sf.schPath);
+                              return (
+                                <button
+                                  key={sf.schPath}
+                                  type="button"
+                                  className={`list-item-btn ${isActive ? 'list-item-btn-active' : ''}`}
+                                  style={{ padding: '3px 6px' }}
+                                  onClick={() => onOpenSchematic(sf.schPath)}
+                                >
+                                  <div className="row-between">
+                                    <span className="btn-row" style={{ gap: 5, minInlineSize: 0 }}>
+                                      <FileCode2
+                                        size={12}
+                                        style={{ color: isActive ? 'var(--accent)' : undefined, flexShrink: 0 }}
+                                        aria-hidden="true"
+                                      />
+                                      <span
+                                        style={{
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                          whiteSpace: 'nowrap',
+                                          fontSize: '0.73rem',
+                                        }}
+                                      >
+                                        {sf.name}.kicad_sch
+                                      </span>
                                     </span>
-                                  </span>
-                                  {sf.lockedByKicad ? (
-                                    <span className="badge badge-warn">KiCad</span>
-                                  ) : isOpen ? (
-                                    <span className="badge badge-info">Open</span>
-                                  ) : null}
-                                </div>
-                                <span className="mono muted" style={{ fontSize: '0.65rem' }}>
-                                  sha {sf.sha256.slice(0, 8)}
-                                  {sf.schPath === p.schPath ? ` · ${p.snapshotCount} snaps` : ''}
+                                    {sf.lockedByKicad ? (
+                                      <span className="badge badge-warn">KiCad</span>
+                                    ) : isOpen ? (
+                                      <span className="badge badge-info">Open</span>
+                                    ) : null}
+                                  </div>
+                                </button>
+                              );
+                            })}
+
+                            {p.proPath && (
+                              <div
+                                className="muted"
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '2px 6px',
+                                  fontSize: '0.69rem',
+                                }}
+                                title={p.proPath}
+                              >
+                                <FileText size={11} style={{ flexShrink: 0 }} aria-hidden="true" />
+                                <span
+                                  style={{
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {p.name}.kicad_pro
                                 </span>
-                              </button>
-                            );
-                          })}
-                          {pcbList.map((pf) => (
-                            <button
-                              key={pf.pcbPath}
-                              type="button"
-                              className="list-item-btn"
-                              style={{ padding: '4px 6px' }}
-                              title={`Open ${pf.name}.kicad_pcb in LabWare PCB Mode`}
-                              onClick={() => onOpenPcbFile(pf.pcbPath, p.schPath)}
-                            >
-                              <div className="row-between">
-                                <span className="btn-row" style={{ gap: 5, minInlineSize: 0 }}>
-                                  <Layers size={12} style={{ color: 'var(--ok)' }} aria-hidden="true" />
-                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.73rem' }}>
-                                    {pf.name}.kicad_pcb
-                                  </span>
-                                </span>
-                                <span className="badge badge-ok">PCB</span>
                               </div>
-                            </button>
-                          ))}
-                        </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -969,6 +924,17 @@ export function LeftSidebar({
 
         {view === 'learn' && (
           <BeginnerGuideView busy={busy} onTryExamplePrompt={onTryBeginnerPrompt} />
+        )}
+
+        {view === 'notes' && (
+          <ProjectNotesView
+            projects={projects}
+            activeTab={activeTab}
+            busy={busy}
+            onSaveProjectNotes={onSaveProjectNotes}
+            onSuggestNextStepsFromNotes={onSuggestNextStepsFromNotes}
+            onOpenSchematic={onOpenSchematic}
+          />
         )}
 
         {view === 'settings' && (

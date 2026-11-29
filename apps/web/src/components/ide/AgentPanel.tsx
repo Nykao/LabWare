@@ -222,28 +222,9 @@ export function AgentPanel({
     ask: 'Read-only circuit explanation, sizing math & manual KiCad guidance',
   };
 
-  const activeModelId = selectedModel || health?.gemini.model || '';
-  const activeModelLabel =
-    modelCatalog?.models.find((m) => m.id === activeModelId)?.label ?? activeModelId;
-
   return (
     <aside className="ide-agent-panel" aria-label="LabWare AI Agent">
-      <div className="pane-header">
-        <span className="btn-row" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
-          <Bot size={14} aria-hidden="true" /> LabWare Agent
-        </span>
-        <span
-          className={`badge badge-truncate ${health?.gemini.configured ? 'badge-ok' : 'badge-err'}`}
-          title={health?.gemini.configured ? activeModelId : 'GEMINI_API_KEY not set'}
-        >
-          <Sparkles size={10} style={{ flexShrink: 0 }} aria-hidden="true" />
-          <span className="badge-truncate-text">
-            {health?.gemini.configured ? activeModelLabel : 'No API key'}
-          </span>
-        </span>
-      </div>
-
-      {/* Mode Selector: Auto (default) | Ask (Review removed per user decision) */}
+      {/* Mode Selector: Auto (default) | Ask (redundant top header removed per New_2 line 127) */}
       <div className="agent-mode-bar" role="radiogroup" aria-label="Agent execution mode">
         <button
           type="button"

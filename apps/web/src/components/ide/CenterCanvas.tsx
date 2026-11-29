@@ -425,32 +425,28 @@ export function CenterCanvas({
               </button>
               <button
                 type="button"
-                className={`btn ${viewMode === 'board-preview' ? 'btn-primary' : ''}`}
-                style={{ fontSize: '0.71rem', padding: '2px 7px' }}
-                title="Split View: Schematic + 2D Board Component Placement Preview"
-                onClick={() =>
-                  onViewModeChange(viewMode === 'board-preview' ? 'schematic' : 'board-preview')
-                }
+                className="btn"
+                style={{ fontSize: '0.71rem', padding: '2px 7px', opacity: 0.45, cursor: 'not-allowed' }}
+                disabled
+                title="Board Preview is temporarily paused while core schematic features mature"
               >
                 <Columns2 size={11} aria-hidden="true" /> Board Preview
               </button>
               <button
                 type="button"
-                className={`btn ${viewMode === 'pcb' ? 'btn-primary' : ''}`}
-                style={{ fontSize: '0.71rem', padding: '2px 7px' }}
-                title="Real KiCad .kicad_pcb Starter Layout rendered via kicad-cli"
-                onClick={() => onViewModeChange('pcb')}
+                className="btn"
+                style={{ fontSize: '0.71rem', padding: '2px 7px', opacity: 0.45, cursor: 'not-allowed' }}
+                disabled
+                title="PCB Mode is temporarily paused while core schematic features mature"
               >
                 <Layers size={11} aria-hidden="true" /> PCB Mode
               </button>
               <button
                 type="button"
-                className={`btn ${viewMode === 'breadboard' ? 'btn-primary' : ''}`}
-                style={{ fontSize: '0.71rem', padding: '2px 7px' }}
-                title="Split View: Schematic + Step-by-Step Real Hardware Breadboard Wiring Guide"
-                onClick={() =>
-                  onViewModeChange(viewMode === 'breadboard' ? 'schematic' : 'breadboard')
-                }
+                className="btn"
+                style={{ fontSize: '0.71rem', padding: '2px 7px', opacity: 0.45, cursor: 'not-allowed' }}
+                disabled
+                title="Breadboard Guide is temporarily paused while core schematic features mature"
               >
                 <Wrench size={11} aria-hidden="true" /> Breadboard
               </button>

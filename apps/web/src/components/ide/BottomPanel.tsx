@@ -243,15 +243,14 @@ export function BottomPanel({
           <button
             type="button"
             role="tab"
-            aria-selected={activePanelTab === 'handoff'}
-            className={`tab-pill ${activePanelTab === 'handoff' ? 'tab-pill-active' : ''}`}
-            onClick={() => onSelectPanelTab('handoff')}
+            aria-selected={false}
+            disabled
+            className="tab-pill"
+            style={{ opacity: 0.42, cursor: 'not-allowed' }}
+            title="Firmware & PCB Handoff is temporarily paused while core schematic features mature"
           >
             <Layers size={13} aria-hidden="true" />
             <span>Firmware &amp; PCB</span>
-            {activeSchematic && totalErrs === 0 && (
-              <span className="badge badge-ok">Ready</span>
-            )}
           </button>
 
           <button

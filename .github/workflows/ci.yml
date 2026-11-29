@@ -1,0 +1,37 @@
+name: LabWare CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Typecheck all workspace packages
+        run: pnpm typecheck
+
+      - name: Build core, server, and web bundles
+        run: pnpm build
+
+      - name: Run pure-Node contract & cache unit tests
+        run: pnpm exec vitest run apps/server/tests/health.test.ts apps/server/tests/analysisCache.test.ts

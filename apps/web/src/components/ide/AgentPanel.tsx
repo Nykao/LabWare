@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Volume2,
@@ -35,11 +36,13 @@ import type {
   OpenSchematicTab,
   PendingReviewProposal,
   RetryableAiAction,
+  WorkspaceDensity,
 } from '../../types/ide';
 import { LongRunStatusNotice } from './LongRunStatusNotice';
 
 interface AgentPanelProps {
   mode: AgentMode;
+  density?: WorkspaceDensity;
   activeTab: OpenSchematicTab | null;
   health: LabWareHealthResponse | null;
   modelCatalog: ModelCatalogInfo | null;
@@ -84,6 +87,7 @@ interface AgentPanelProps {
 
 export function AgentPanel({
   mode,
+  density = 'default',
   activeTab,
   health,
   modelCatalog,
@@ -128,6 +132,8 @@ export function AgentPanel({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
   const [copiedReport, setCopiedReport] = useState(false);
+  const [showAiOptions, setShowAiOptions] = useState(false);
+  const [liveStatusAnnouncement, setLiveStatusAnnouncement] = useState('');
 
   useEffect(() => {
     if (!activeAiRun) {
@@ -225,43 +231,83 @@ export function AgentPanel({
     ask: 'Read-only circuit explanation, sizing math & manual KiCad guidance',
   };
 
+  const activeModeLabel =
+    !activeTab
+      ? 'Build schematic'
+      : mode === 'ask'
+        ? 'Ask'
+        : 'Apply edit';
+
+  const latestStageForAnnounce = activeAiRun?.stages[activeAiRun.stages.length - 1];
+  useEffect(() => {
+    if (error) {
+      setLiveStatusAnnouncement(`Action failed: ${error}`);
+    } else if (activeAiRun && latestStageForAnnounce) {
+      setLiveStatusAnnouncement(
+        `${latestStageForAnnounce.stage}: ${latestStageForAnnounce.detail}`,
+      );
+    } else if (!activeAiRun && activity.length > 0) {
+      const latest = activity[activity.length - 1];
+      if (latest) setLiveStatusAnnouncement(`Completed: ${latest.title}`);
+    }
+  }, [activeAiRun, latestStageForAnnounce?.stage, latestStageForAnnounce?.status, error, activity.length]);
+
   return (
     <aside className="ide-agent-panel" aria-label="LabWare AI Agent">
-      {/* Mode Selector: Auto (default) | Ask (redundant top header removed per New_2 line 127) */}
-      <div className="agent-mode-bar" role="radiogroup" aria-label="Agent execution mode">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveStatusAnnouncement}
+      </div>
+
+      {/* Mode Selector: Auto (default) | Ask with keyboard arrow navigation */}
+      <div
+        className="agent-mode-bar"
+        role="radiogroup"
+        aria-label="Agent execution mode"
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            onModeChange(mode === 'ask' ? 'auto' : 'ask');
+          }
+        }}
+      >
         <button
           type="button"
           role="radio"
           aria-checked={mode !== 'ask'}
+          tabIndex={mode !== 'ask' ? 0 : -1}
           className={`mode-pill ${mode !== 'ask' ? 'mode-pill-active' : ''}`}
           onClick={() => onModeChange('auto')}
           title="Auto Mode: apply validated real-KiCad edits directly with 1-click Undo"
         >
-          <Zap size={12} aria-hidden="true" /> Auto
+          <Zap size={13} aria-hidden="true" /> Apply edit (Auto)
         </button>
         <button
           type="button"
           role="radio"
           aria-checked={mode === 'ask'}
+          tabIndex={mode === 'ask' ? 0 : -1}
           className={`mode-pill ${mode === 'ask' ? 'mode-pill-active' : ''}`}
           onClick={() => onModeChange('ask')}
           title="Ask Only: read-only explanations, math, debugging, and next-step guidance"
         >
-          <MessageSquare size={12} aria-hidden="true" /> Ask
+          <MessageSquare size={13} aria-hidden="true" /> Ask (Read-only)
         </button>
       </div>
 
-      {/* Strict Open-Schematic Context Strip */}
+      {/* Explicit Write-Intent & Open-Schematic Context Strip */}
       <div className="agent-context-strip">
         {activeTab ? (
           <>
             <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              Scoped: <strong>{activeTab.name}.kicad_sch</strong>
+              {mode === 'ask' ? 'Asking about:' : 'Editing:'}{' '}
+              <strong>{activeTab.name}.kicad_sch</strong>
             </span>
-            <span className="badge badge-muted">sha {activeTab.sha256.slice(0, 8)}</span>
+            <span className={`badge ${mode === 'ask' ? 'badge-info' : 'badge-ok'}`}>
+              {mode === 'ask' ? 'Read-only' : 'Auto + Undo'}
+            </span>
           </>
         ) : (
-          <span className="muted">No schematic open — prompt below generates a new KiCad project.</span>
+          <span className="muted">No schematic open — submit below to build a new KiCad project.</span>
         )}
       </div>
 
@@ -909,9 +955,68 @@ export function AgentPanel({
           }
         />
 
-        {/* Model & Effort Picker + Image Attach + Send/Stop (notes.md #10 & #20) */}
-        <div className="row-between" style={{ gap: 4 }}>
-          <div className="btn-row" style={{ gap: 4, flexWrap: 'nowrap', minInlineSize: 0, flex: 1 }}>
+        {/* Model & Effort Options (popover in Default mode, inline in Compact Maker mode) */}
+        {modelCatalog && density === 'default' && showAiOptions && (
+          <div
+            className="section-card"
+            style={{
+              gap: 6,
+              padding: 8,
+              background: 'var(--bg-app)',
+              borderColor: 'var(--control-border)',
+            }}
+          >
+            <div className="row-between">
+              <strong style={{ fontSize: '0.78rem' }}>AI Model &amp; Reasoning Effort</strong>
+              <button
+                type="button"
+                className="btn btn-icon"
+                style={{ inlineSize: 24, blockSize: 24 }}
+                aria-label="Close AI options"
+                onClick={() => setShowAiOptions(false)}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </div>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: '0.75rem' }}>
+              <span className="muted">Model</span>
+              <select
+                id="agent-model-select"
+                name="agentModel"
+                className="select-sm"
+                aria-label="AI Model"
+                value={selectedModel}
+                onChange={(e) => onModelChange(e.target.value)}
+              >
+                {modelCatalog.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: '0.75rem' }}>
+              <span className="muted">Reasoning effort</span>
+              <select
+                id="agent-effort-select"
+                name="agentEffort"
+                className="select-sm"
+                aria-label="Reasoning Effort"
+                value={selectedEffort}
+                onChange={(e) => onEffortChange(e.target.value as AiEffortLevel)}
+              >
+                {modelCatalog.efforts.map((ef) => (
+                  <option key={ef.id} value={ef.id}>
+                    {ef.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+
+        <div className="row-between" style={{ gap: 6 }}>
+          <div className="btn-row" style={{ gap: 5, flexWrap: 'nowrap', minInlineSize: 0, flex: 1 }}>
             <input
               ref={fileInputRef}
               id="agent-reference-image"
@@ -929,10 +1034,11 @@ export function AgentPanel({
               className="btn btn-icon"
               style={{ flexShrink: 0 }}
               disabled={busy}
+              aria-label="Attach reference schematic image"
               title="Attach reference schematic image (PNG/JPG/WebP)"
               onClick={() => fileInputRef.current?.click()}
             >
-              <ImagePlus size={12} aria-hidden="true" />
+              <ImagePlus size={15} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -953,7 +1059,7 @@ export function AgentPanel({
                 })
               }
             >
-              {isListening ? <MicOff size={12} aria-hidden="true" /> : <Mic size={12} aria-hidden="true" />}
+              {isListening ? <MicOff size={15} aria-hidden="true" /> : <Mic size={15} aria-hidden="true" />}
             </button>
             {isSpeaking && (
               <button
@@ -964,10 +1070,31 @@ export function AgentPanel({
                 aria-label="Stop speaking"
                 onClick={onStopSpeaking}
               >
-                <VolumeX size={12} aria-hidden="true" />
+                <VolumeX size={15} aria-hidden="true" />
               </button>
             )}
-            {modelCatalog && (
+            {modelCatalog && density === 'default' && (
+              <button
+                type="button"
+                className={`btn ${showAiOptions ? 'btn-icon-active' : ''}`}
+                style={{
+                  minInlineSize: 0,
+                  flex: '0 1 auto',
+                  overflow: 'hidden',
+                  padding: '4px 8px',
+                  fontSize: '0.76rem',
+                }}
+                aria-expanded={showAiOptions}
+                title={`AI Options: ${selectedModel || modelCatalog.defaultModel} (${selectedEffort})`}
+                onClick={() => setShowAiOptions((v) => !v)}
+              >
+                <SlidersHorizontal size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  AI options
+                </span>
+              </button>
+            )}
+            {modelCatalog && density === 'compact' && (
               <>
                 <select
                   id="agent-model-select"
@@ -976,12 +1103,12 @@ export function AgentPanel({
                   style={{
                     flex: '1 1 auto',
                     minInlineSize: 0,
-                    maxInlineSize: 175,
+                    maxInlineSize: 160,
                     padding: '2px 5px',
-                    fontSize: '0.69rem',
+                    fontSize: '0.72rem',
                   }}
                   aria-label="AI Model"
-                  title="Choose Gemini model (defaults to server config)"
+                  title="Choose Gemini model"
                   value={selectedModel}
                   onChange={(e) => onModelChange(e.target.value)}
                 >
@@ -995,7 +1122,7 @@ export function AgentPanel({
                   id="agent-effort-select"
                   name="agentEffort"
                   className="select-sm"
-                  style={{ inlineSize: 'auto', flexShrink: 0, padding: '2px 4px', fontSize: '0.69rem' }}
+                  style={{ inlineSize: 'auto', flexShrink: 0, padding: '2px 4px', fontSize: '0.72rem' }}
                   aria-label="Reasoning Effort"
                   title="Choose AI reasoning effort"
                   value={selectedEffort}
@@ -1013,12 +1140,11 @@ export function AgentPanel({
           {activeAiRun ? (
             <button
               type="button"
-              className="btn"
-              style={{ borderColor: 'var(--err)', color: 'var(--err)' }}
+              className="btn btn-danger"
               onClick={onCancelAiRun}
               title="Cancel the current AI request"
             >
-              <Square size={11} aria-hidden="true" /> Stop
+              <Square size={12} aria-hidden="true" /> Stop
             </button>
           ) : (
             <button
@@ -1027,7 +1153,7 @@ export function AgentPanel({
               disabled={busy || !promptDraft.trim()}
               onClick={handleSubmitPrompt}
             >
-              <Send size={12} aria-hidden="true" /> {activeTab ? 'Send' : 'Generate'}
+              <Send size={13} aria-hidden="true" /> {activeModeLabel}
             </button>
           )}
         </div>

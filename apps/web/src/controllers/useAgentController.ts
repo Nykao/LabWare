@@ -33,6 +33,7 @@ import type {
   BottomPanelTab,
   CanvasViewMode,
   CustomSchematicRulesConfig,
+  GeminiQuotaStatus,
   GeneratePromptPayload,
   InlineImageAttachment,
   OpenSchematicTab,
@@ -112,9 +113,24 @@ export function useAgentController(params: {
 
   const [lastFailedAction, setLastFailedAction] = useState<RetryableAiAction | null>(null);
   const [activeAiRun, setActiveAiRun] = useState<ActiveAiRun | null>(null);
+  const [geminiQuota, setGeminiQuota] = useState<GeminiQuotaStatus>({ exhausted: false });
   const [pendingProposals, setPendingProposals] = useState<Record<string, PendingReviewProposal>>(
     {},
   );
+
+  const inspectErrorForQuota = useCallback((message: string) => {
+    if (/\b429\b|quota\s+exceeded|RESOURCE_EXHAUSTED|rate\s*limit|tokens?\s+exhausted/i.test(message)) {
+      setGeminiQuota({
+        exhausted: true,
+        reason: message,
+        updatedAt: nowTimeStr(),
+      });
+    }
+  }, []);
+
+  const clearGeminiQuotaFlag = useCallback(() => {
+    setGeminiQuota((prev) => (prev.exhausted ? { exhausted: false } : prev));
+  }, []);
   const [pendingArchitecture, setPendingArchitecture] = useState<PendingArchitecturePlan | null>(
     null,
   );
@@ -471,6 +487,7 @@ export function useAgentController(params: {
                 },
               ]);
             } else if (ev.type === 'result') {
+              clearGeminiQuotaFlag();
               setPendingArchitecture(null);
               setLastFailedAction(null);
               setViewMode('schematic');
@@ -526,6 +543,7 @@ export function useAgentController(params: {
               }
               void refreshProjects();
             } else if (ev.type === 'error') {
+              inspectErrorForQuota(ev.message);
               setError(ev.message);
               setLastFailedAction(retryAction);
               appendLog('err', 'gemini', ev.message);
@@ -764,6 +782,9 @@ export function useAgentController(params: {
                 },
               ]);
             } else if (ev.type === 'assistant_answer') {
+              if (ev.telemetry.model !== 'scope-guard' && ev.telemetry.model !== 'input-guard') {
+                clearGeminiQuotaFlag();
+              }
               setLastFailedAction(null);
               if (voiceSettings.autoSpeak && ev.reply) speakText(ev.reply);
               appendLog(
@@ -827,6 +848,9 @@ export function useAgentController(params: {
                 `Review proposal ${ev.proposal.id} ready (${ev.proposal.beforeErrorCount} -> ${ev.proposal.afterErrorCount} err · Before/After SVG preview loaded)`,
               );
             } else if (ev.type === 'assistant_applied') {
+              if (ev.telemetry.model !== 'local-exact-edit') {
+                clearGeminiQuotaFlag();
+              }
               setLastFailedAction(null);
               if (voiceSettings.autoSpeak && ev.reply) speakText(ev.reply);
               setPendingProposals((prev) => {
@@ -902,6 +926,7 @@ export function useAgentController(params: {
                 },
               ]);
             } else if (ev.type === 'error') {
+              inspectErrorForQuota(ev.message);
               setError(ev.message);
               setLastFailedAction(retryAction);
               appendLog('err', 'assistant', ev.message);
@@ -1160,6 +1185,8 @@ export function useAgentController(params: {
   return {
     lastFailedAction,
     activeAiRun,
+    geminiQuota,
+    clearGeminiQuotaFlag,
     pendingProposals,
     pendingArchitecture,
     setPendingArchitecture,

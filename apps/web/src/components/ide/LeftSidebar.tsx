@@ -35,8 +35,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ActivityView,
   CustomSchematicRulesConfig,
+  GeminiQuotaStatus,
   OpenSchematicTab,
   VoiceSettings,
+  WorkspaceDensity,
 } from '../../types/ide';
 import { BeginnerGuideView } from './BeginnerGuideView';
 import { ProjectNotesView } from './ProjectNotesView';
@@ -50,11 +52,15 @@ interface LeftSidebarProps {
   activeTab: OpenSchematicTab | null;
   openSchPaths: string[];
   health: LabWareHealthResponse | null;
+  geminiQuota: GeminiQuotaStatus;
+  density: WorkspaceDensity;
   busy: boolean;
   customRules: CustomSchematicRulesConfig;
   voiceSettings: VoiceSettings;
   sttSupported: boolean;
   ttsSupported: boolean;
+  onDensityChange: (density: WorkspaceDensity) => void;
+  onClearGeminiQuotaFlag: () => void;
   onUpdateCustomRules: (next: CustomSchematicRulesConfig) => void;
   onUpdateVoiceSettings: (next: VoiceSettings) => void;
   onTestSpeak: () => void;
@@ -81,11 +87,15 @@ export function LeftSidebar({
   activeTab,
   openSchPaths,
   health,
+  geminiQuota,
+  density,
   busy,
   customRules,
   voiceSettings,
   sttSupported,
   ttsSupported,
+  onDensityChange,
+  onClearGeminiQuotaFlag,
   onUpdateCustomRules,
   onUpdateVoiceSettings,
   onTestSpeak,
@@ -938,16 +948,55 @@ export function LeftSidebar({
         )}
 
         {view === 'settings' && (
-          <SettingsView
-            customRules={customRules}
-            voiceSettings={voiceSettings}
-            sttSupported={sttSupported}
-            ttsSupported={ttsSupported}
-            onUpdateCustomRules={onUpdateCustomRules}
-            onUpdateVoiceSettings={onUpdateVoiceSettings}
-            onTestSpeak={onTestSpeak}
-            onApiKeyUpdated={onRefreshHealth}
-          />
+          <>
+            <div className="section-card">
+              <div className="section-title">
+                <span>Workspace Layout Density</span>
+                <span className="badge badge-info">
+                  {density === 'compact' ? 'Compact Maker' : 'Default'}
+                </span>
+              </div>
+              <div className="muted">
+                Default shows labeled navigation &amp; beginner-friendly spacing. Compact Maker uses
+                a slim icon rail and denser controls.
+              </div>
+              <div className="btn-row" role="radiogroup" aria-label="Workspace layout density">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={density === 'default'}
+                  className={`btn ${density === 'default' ? 'btn-primary' : ''}`}
+                  style={{ flex: 1 }}
+                  onClick={() => onDensityChange('default')}
+                >
+                  Default (Labeled)
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={density === 'compact'}
+                  className={`btn ${density === 'compact' ? 'btn-primary' : ''}`}
+                  style={{ flex: 1 }}
+                  onClick={() => onDensityChange('compact')}
+                >
+                  Compact Maker
+                </button>
+              </div>
+            </div>
+            <SettingsView
+              customRules={customRules}
+              voiceSettings={voiceSettings}
+              sttSupported={sttSupported}
+              ttsSupported={ttsSupported}
+              onUpdateCustomRules={onUpdateCustomRules}
+              onUpdateVoiceSettings={onUpdateVoiceSettings}
+              onTestSpeak={onTestSpeak}
+              onApiKeyUpdated={() => {
+                onClearGeminiQuotaFlag();
+                onRefreshHealth();
+              }}
+            />
+          </>
         )}
 
         {view === 'status' && (
@@ -1018,11 +1067,27 @@ export function LeftSidebar({
                   <Sparkles size={13} aria-hidden="true" /> Live Gemini API
                 </span>
                 <span
-                  className={`badge ${health?.gemini.configured ? 'badge-ok' : 'badge-err'}`}
+                  className={`badge ${
+                    geminiQuota.exhausted
+                      ? 'badge-quota-err'
+                      : health?.gemini.configured
+                        ? 'badge-ok'
+                        : 'badge-err'
+                  }`}
                 >
-                  {health?.gemini.configured ? 'Configured' : 'Not Set'}
+                  {geminiQuota.exhausted
+                    ? '✕ Quota Exceeded'
+                    : health?.gemini.configured
+                      ? '✓ Ready'
+                      : '✕ Not Set'}
                 </span>
               </div>
+              {geminiQuota.exhausted && (
+                <div className="banner-err" style={{ fontSize: '0.74rem', marginTop: 4 }}>
+                  Gemini API token/quota limit reached ({geminiQuota.updatedAt ?? 'recent'}). Update
+                  your API key in Settings or wait for quota reset before running AI tasks.
+                </div>
+              )}
               <div className="muted">
                 Model: <span className="mono">{health?.gemini.model ?? '—'}</span>
               </div>

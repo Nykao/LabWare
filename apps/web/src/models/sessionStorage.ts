@@ -3,6 +3,7 @@ import type {
   CanvasViewMode,
   CustomSchematicRulesConfig,
   VoiceSettings,
+  WorkspaceDensity,
 } from '../types/ide';
 
 const SESSION_STORAGE_KEY = 'labware.workspace.session.v2';
@@ -10,6 +11,20 @@ const MODEL_STORAGE_KEY = 'labware_model_v2';
 const EFFORT_STORAGE_KEY = 'labware_effort_v2';
 const CUSTOM_RULES_KEY = 'labware_custom_rules';
 const VOICE_SETTINGS_KEY = 'labware_voice_settings';
+const DENSITY_STORAGE_KEY = 'labware_density_v1';
+const LAYOUT_DIMS_KEY = 'labware_layout_dims_v1';
+
+export interface WorkspaceLayoutDims {
+  leftWidth: number;
+  rightWidth: number;
+  bottomHeight: number;
+}
+
+export const DEFAULT_LAYOUT_DIMS: WorkspaceLayoutDims = {
+  leftWidth: 280,
+  rightWidth: 350,
+  bottomHeight: 220,
+};
 
 export interface PersistedWorkspaceSession {
   openTabPaths: string[];
@@ -139,6 +154,45 @@ export function loadVoiceSettings(): VoiceSettings {
 export function saveVoiceSettings(settings: VoiceSettings): void {
   try {
     localStorage.setItem(VOICE_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadWorkspaceDensity(): WorkspaceDensity {
+  try {
+    return localStorage.getItem(DENSITY_STORAGE_KEY) === 'compact' ? 'compact' : 'default';
+  } catch {
+    return 'default';
+  }
+}
+
+export function saveWorkspaceDensity(density: WorkspaceDensity): void {
+  try {
+    localStorage.setItem(DENSITY_STORAGE_KEY, density);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadLayoutDims(): WorkspaceLayoutDims {
+  try {
+    const raw = localStorage.getItem(LAYOUT_DIMS_KEY);
+    if (!raw) return DEFAULT_LAYOUT_DIMS;
+    const parsed = JSON.parse(raw) as Partial<WorkspaceLayoutDims>;
+    return {
+      leftWidth: Math.min(440, Math.max(220, Number(parsed.leftWidth) || DEFAULT_LAYOUT_DIMS.leftWidth)),
+      rightWidth: Math.min(500, Math.max(290, Number(parsed.rightWidth) || DEFAULT_LAYOUT_DIMS.rightWidth)),
+      bottomHeight: Math.min(440, Math.max(150, Number(parsed.bottomHeight) || DEFAULT_LAYOUT_DIMS.bottomHeight)),
+    };
+  } catch {
+    return DEFAULT_LAYOUT_DIMS;
+  }
+}
+
+export function saveLayoutDims(dims: WorkspaceLayoutDims): void {
+  try {
+    localStorage.setItem(LAYOUT_DIMS_KEY, JSON.stringify(dims));
   } catch {
     // Ignore
   }

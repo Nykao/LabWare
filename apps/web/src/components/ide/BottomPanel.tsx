@@ -218,8 +218,8 @@ export function BottomPanel({
             className={`tab-pill ${activePanelTab === 'problems' ? 'tab-pill-active' : ''}`}
             onClick={() => onSelectPanelTab('problems')}
           >
-            <ShieldAlert size={13} aria-hidden="true" />
-            <span>Problems</span>
+            <ShieldAlert size={14} aria-hidden="true" />
+            <span>Checks</span>
             <span
               className={`badge ${
                 totalErrs > 0 ? 'badge-err' : totalWarns > 0 ? 'badge-warn' : 'badge-ok'
@@ -236,8 +236,8 @@ export function BottomPanel({
             className={`tab-pill ${activePanelTab === 'output' ? 'tab-pill-active' : ''}`}
             onClick={() => onSelectPanelTab('output')}
           >
-            <Terminal size={13} aria-hidden="true" />
-            <span>KiCad Output</span>
+            <Terminal size={14} aria-hidden="true" />
+            <span>Output</span>
             <span className="badge badge-muted">{logs.length}</span>
           </button>
 
@@ -248,22 +248,9 @@ export function BottomPanel({
             className={`tab-pill ${activePanelTab === 'bom' ? 'tab-pill-active' : ''}`}
             onClick={() => onSelectPanelTab('bom')}
           >
-            <FileSpreadsheet size={13} aria-hidden="true" />
-            <span>BOM</span>
+            <FileSpreadsheet size={14} aria-hidden="true" />
+            <span>Parts list</span>
             <span className="badge badge-muted">{activeSchematic?.bom.rows.length ?? 0}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={false}
-            disabled
-            className="tab-pill"
-            style={{ opacity: 0.42, cursor: 'not-allowed' }}
-            title="Firmware & PCB Handoff is temporarily paused while core schematic features mature"
-          >
-            <Layers size={13} aria-hidden="true" />
-            <span>Firmware &amp; PCB</span>
           </button>
 
           <button
@@ -273,7 +260,7 @@ export function BottomPanel({
             className={`tab-pill ${activePanelTab === 'terminal' ? 'tab-pill-active' : ''}`}
             onClick={() => onSelectPanelTab('terminal')}
           >
-            <Terminal size={13} aria-hidden="true" />
+            <Terminal size={14} aria-hidden="true" />
             <span>Terminal</span>
             {termHistory.length + terminalTrace.length > 0 && (
               <span className="badge badge-muted">

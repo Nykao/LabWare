@@ -1070,22 +1070,33 @@ export function LeftSidebar({
                   className={`badge ${
                     geminiQuota.exhausted
                       ? 'badge-quota-err'
-                      : health?.gemini.configured
-                        ? 'badge-ok'
-                        : 'badge-err'
+                      : geminiQuota.warning
+                        ? 'badge-warn'
+                        : health?.gemini.configured
+                          ? 'badge-ok'
+                          : 'badge-err'
                   }`}
                 >
-                  {geminiQuota.exhausted
-                    ? '✕ Quota Exceeded'
-                    : health?.gemini.configured
-                      ? '✓ Ready'
-                      : '✕ Not Set'}
+                  {geminiQuota.state === 'auth_error'
+                    ? '✕ Invalid Key'
+                    : geminiQuota.exhausted
+                      ? '✕ Quota Exceeded'
+                      : geminiQuota.warning
+                        ? '⚠ Nearing Limit'
+                        : health?.gemini.configured
+                          ? '✓ Ready'
+                          : '✕ Not Set'}
                 </span>
               </div>
               {geminiQuota.exhausted && (
                 <div className="banner-err" style={{ fontSize: '0.74rem', marginTop: 4 }}>
-                  Gemini API token/quota limit reached ({geminiQuota.updatedAt ?? 'recent'}). Update
-                  your API key in Settings or wait for quota reset before running AI tasks.
+                  {geminiQuota.reason ||
+                    `Gemini API token/quota limit reached (${geminiQuota.updatedAt ?? 'recent'}). Update your API key in Settings or wait for quota reset.`}
+                </div>
+              )}
+              {!geminiQuota.exhausted && geminiQuota.warning && (
+                <div className="banner-info" style={{ fontSize: '0.74rem', marginTop: 4 }}>
+                  {geminiQuota.reason}
                 </div>
               )}
               <div className="muted">

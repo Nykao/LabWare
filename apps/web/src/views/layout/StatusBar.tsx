@@ -176,7 +176,11 @@ export function StatusBar({
         <button
           type="button"
           className={`status-bar-btn ${
-            geminiQuota.exhausted || !health?.gemini.configured ? 'badge-quota-err' : ''
+            geminiQuota.exhausted || !health?.gemini.configured
+              ? 'badge-quota-err'
+              : geminiQuota.warning
+                ? 'badge-warn'
+                : ''
           }`}
           style={{
             borderRadius: 999,
@@ -184,20 +188,26 @@ export function StatusBar({
           }}
           title={
             geminiQuota.exhausted
-              ? `Gemini API quota exhausted (${geminiQuota.updatedAt ?? 'recent'}). Click to open Settings and update your API key.`
-              : !health?.gemini.configured
-                ? 'GEMINI_API_KEY not configured. Click to open Settings.'
-                : `Gemini Ready: ${selectedModel || health.gemini.model} (${selectedEffort}). Click to open Settings.`
+              ? `${geminiQuota.reason ?? 'Gemini API quota exhausted'}. Click to open Settings and update your API key.`
+              : geminiQuota.warning
+                ? `${geminiQuota.reason ?? 'Approaching Gemini rate/quota limit'}. Click to open Settings.`
+                : !health?.gemini.configured
+                  ? 'GEMINI_API_KEY not configured. Click to open Settings.'
+                  : `Gemini Ready: ${selectedModel || health.gemini.model} (${selectedEffort}). Click to open Settings.`
           }
           onClick={() => onOpenSidebarView('settings')}
         >
           <Sparkles size={12} aria-hidden="true" />
           <span>
-            {geminiQuota.exhausted
-              ? '✕ Gemini Quota Exceeded'
-              : health?.gemini.configured
-                ? `${selectedModel || health.gemini.model} (${selectedEffort})`
-                : '✕ Gemini API Unset'}
+            {geminiQuota.state === 'auth_error'
+              ? '✕ Invalid Gemini Key'
+              : geminiQuota.exhausted
+                ? '✕ Gemini Quota Exceeded'
+                : geminiQuota.warning
+                  ? '⚠ Gemini Nearing Limit'
+                  : health?.gemini.configured
+                    ? `${selectedModel || health.gemini.model} (${selectedEffort})`
+                    : '✕ Gemini API Unset'}
           </span>
         </button>
       </div>

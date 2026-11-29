@@ -22,6 +22,7 @@ import {
   openInKicadApi,
   openInPcbnewApi,
   openProjectApi,
+  probeGeminiHealthApi,
   restoreSnapshotApi,
   saveProjectNotesApi,
   updateProjectLocksApi,
@@ -77,7 +78,10 @@ export function useWorkspaceController(params: {
   const refreshHealth = useCallback(
     async (manual = false) => {
       try {
-        const { health: hData, demos: dData, models: mData } = await fetchSystemBootstrap();
+        const { health: hData, demos: dData, models: mData } = await fetchSystemBootstrap({
+          probe: manual,
+          force: manual,
+        });
         if (hData) {
           setHealth(hData);
           setWorkspaceDir(hData.workspaceDir);
@@ -90,10 +94,37 @@ export function useWorkspaceController(params: {
                 ? `Detected KiCad ${hData.kicad.version} (${hData.kicad.symbolLibraryCount} symbol libs · ${hData.kicad.compatibility})`
                 : `KiCad missing: ${hData.kicad.error ?? 'not detected'}`,
             );
+            if (hData.gemini.quota?.state === 'quota_exceeded') {
+              appendLog('err', 'gemini', hData.gemini.quota.reason ?? 'Gemini quota exceeded (429).');
+            } else if (hData.gemini.quota?.state === 'warning') {
+              appendLog('info', 'gemini', hData.gemini.quota.reason ?? 'Gemini nearing quota limit.');
+            }
           }
         }
         if (dData) setDemos(dData);
         if (mData) applyDefaultModelCatalog(mData);
+
+        // On initial boot, run lightweight background preflight probe (1 token, cached 5 min) so
+        // an exhausted/invalid API key flips the badge red BEFORE the user types a prompt!
+        if (!manual && hData?.gemini.configured) {
+          void probeGeminiHealthApi(false).then((probed) => {
+            if (!probed) return;
+            setHealth(probed);
+            if (probed.gemini.quota?.state === 'quota_exceeded') {
+              appendLog(
+                'err',
+                'gemini',
+                probed.gemini.quota.reason ?? 'Preflight detected Gemini API quota exceeded (429).',
+              );
+            } else if (probed.gemini.quota?.state === 'warning') {
+              appendLog(
+                'info',
+                'gemini',
+                probed.gemini.quota.reason ?? 'Preflight detected Gemini rate/model warning.',
+              );
+            }
+          });
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setError(`Backend unavailable: ${msg}`);

@@ -70,6 +70,23 @@ function defaultInstallCommand(): string {
   return 'sudo apt install kicad';
 }
 
+export type GeminiQuotaHealthLevel =
+  | 'ready'
+  | 'warning'
+  | 'quota_exceeded'
+  | 'auth_error'
+  | 'unconfigured';
+
+export interface GeminiQuotaHealth {
+  state: GeminiQuotaHealthLevel;
+  reason?: string;
+  checkedAt?: string;
+  cooldownUntil?: string;
+  coolingModels: string[];
+  recentRequests1m: number;
+  recentTokens1h: number;
+}
+
 export interface LabWareHealthResponse {
   ok: true;
   version: string;
@@ -80,6 +97,7 @@ export interface LabWareHealthResponse {
     configured: boolean;
     model: string;
     proModel: string;
+    quota?: GeminiQuotaHealth;
   };
 }
 

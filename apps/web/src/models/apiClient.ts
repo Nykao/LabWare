@@ -73,9 +73,14 @@ async function postJson<T>(url: string, body: unknown): Promise<{ ok: boolean; s
   return { ok: res.ok, status: res.status, data };
 }
 
-export async function fetchSystemBootstrap() {
+export async function fetchSystemBootstrap(opts?: { probe?: boolean; force?: boolean }) {
+  const healthParams = new URLSearchParams();
+  if (opts?.probe) healthParams.set('probe', '1');
+  if (opts?.force) healthParams.set('force', '1');
+  const healthUrl = healthParams.toString() ? `/api/health?${healthParams.toString()}` : '/api/health';
+
   const [hRes, dRes, mRes] = await Promise.all([
-    fetch('/api/health', { cache: 'no-store' }),
+    fetch(healthUrl, { cache: 'no-store' }),
     fetch('/api/kicad/demos', { cache: 'no-store' }),
     fetch('/api/models', { cache: 'no-store' }),
   ]);
@@ -85,6 +90,13 @@ export async function fetchSystemBootstrap() {
     : null;
   const models = mRes.ok ? ((await mRes.json()) as ModelCatalogInfo) : null;
   return { health, demos, models };
+}
+
+export async function probeGeminiHealthApi(force = false): Promise<LabWareHealthResponse | null> {
+  const url = force ? '/api/health?probe=1&force=1' : '/api/health?probe=1';
+  const res = await fetch(url, { cache: 'no-store' }).catch(() => null);
+  if (!res?.ok) return null;
+  return (await res.json()) as LabWareHealthResponse;
 }
 
 export async function fetchWorkspaceProjects() {

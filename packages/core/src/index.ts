@@ -1,6 +1,8 @@
 export {
   detectKicadEnvironment,
   evaluateKicadCompatibility,
+  type GeminiQuotaHealth,
+  type GeminiQuotaHealthLevel,
   type KicadCompatibilityStatus,
   type KicadEnvironmentInfo,
   type LabWareHealthResponse,

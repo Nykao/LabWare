@@ -11,9 +11,14 @@ export type IdeTheme = 'dark' | 'light';
 export type WorkspaceDensity = 'default' | 'compact';
 
 export interface GeminiQuotaStatus {
+  state?: 'ready' | 'warning' | 'quota_exceeded' | 'auth_error' | 'unconfigured';
   exhausted: boolean;
+  warning?: boolean;
   reason?: string;
   updatedAt?: string;
+  recentRequests1m?: number;
+  recentTokens1h?: number;
+  coolingModels?: string[];
 }
 export type ActivityView = 'explorer' | 'symbols' | 'history' | 'learn' | 'notes' | 'settings' | 'status';
 export type BottomPanelTab = 'problems' | 'output' | 'bom' | 'handoff' | 'terminal';

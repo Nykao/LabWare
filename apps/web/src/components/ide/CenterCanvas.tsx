@@ -71,6 +71,7 @@ interface CenterCanvasProps {
   geminiConfigured: boolean;
   geminiQuota: GeminiQuotaStatus;
   onOpenSettings?: () => void;
+  onRecheckQuota?: () => void;
   activeAiRun: ActiveAiRun | null;
   pendingArchitecture: PendingArchitecturePlan | null;
   pendingProposal: PendingReviewProposal | null;
@@ -115,6 +116,7 @@ export function CenterCanvas({
   geminiConfigured,
   geminiQuota,
   onOpenSettings,
+  onRecheckQuota,
   activeAiRun,
   pendingArchitecture,
   pendingProposal,
@@ -948,34 +950,75 @@ export function CenterCanvas({
                   className={`badge ${
                     geminiQuota.exhausted
                       ? 'badge-quota-err'
-                      : geminiConfigured
-                        ? 'badge-ok'
-                        : 'badge-quota-err'
+                      : geminiQuota.warning
+                        ? 'badge-warn'
+                        : geminiConfigured
+                          ? 'badge-ok'
+                          : 'badge-quota-err'
                   }`}
                   style={{ border: 0, cursor: 'pointer' }}
                   title={
                     geminiQuota.exhausted
-                      ? 'Gemini quota reached — click to open Settings and switch API key'
-                      : geminiConfigured
-                        ? 'Gemini API configured and ready'
-                        : 'GEMINI_API_KEY not set — click to configure in Settings'
+                      ? geminiQuota.reason || 'Gemini quota reached — click to open Settings and switch API key'
+                      : geminiQuota.warning
+                        ? geminiQuota.reason || 'Approaching Gemini rate or quota limit'
+                        : geminiConfigured
+                          ? 'Gemini API verified ready'
+                          : 'GEMINI_API_KEY not set — click to configure in Settings'
                   }
                   onClick={() => onOpenSettings?.()}
                 >
-                  {geminiQuota.exhausted
-                    ? '✕ Gemini Quota Exceeded — Update Key'
-                    : geminiConfigured
-                      ? '✓ Live Gemini Ready'
-                      : '✕ GEMINI_API_KEY Unset'}
+                  {geminiQuota.state === 'auth_error'
+                    ? '✕ Invalid Gemini API Key'
+                    : geminiQuota.exhausted
+                      ? '✕ Gemini Quota Exceeded — Update Key'
+                      : geminiQuota.warning
+                        ? '⚠ Gemini Nearing Limit'
+                        : geminiConfigured
+                          ? '✓ Live Gemini Ready'
+                          : '✕ GEMINI_API_KEY Unset'}
                 </button>
               </div>
               {geminiQuota.exhausted && (
-                <div className="banner-err" role="alert" style={{ fontSize: '0.8rem' }}>
-                  <span>
-                    <strong>API Quota Exhausted:</strong> Your current Gemini API key reached its
-                    token/rate limit ({geminiQuota.updatedAt ?? 'just now'}). Open Settings to
-                    enter another key or wait for quota reset.
-                  </span>
+                <div
+                  className="banner-err"
+                  role="alert"
+                  style={{ flexDirection: 'column', gap: 6, fontSize: '0.8rem' }}
+                >
+                  <div>
+                    <strong>
+                      {geminiQuota.state === 'auth_error'
+                        ? 'Invalid Gemini API Key:'
+                        : 'Gemini API Quota Exhausted:'}
+                    </strong>{' '}
+                    {geminiQuota.reason ||
+                      `Your current API key reached its token/rate limit (${geminiQuota.updatedAt ?? 'recent'}). You cannot run AI generation until you switch keys or quota resets.`}
+                  </div>
+                  <div className="btn-row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => onOpenSettings?.()}
+                    >
+                      Open Settings &amp; Switch Key
+                    </button>
+                    {onRecheckQuota && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={onRecheckQuota}
+                      >
+                        <RefreshCw size={13} aria-hidden="true" /> Re-check Quota
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {!geminiQuota.exhausted && geminiQuota.warning && (
+                <div className="banner-info" role="status" style={{ fontSize: '0.78rem' }}>
+                  <strong>⚠ Early Quota Warning:</strong>{' '}
+                  {geminiQuota.reason || 'High recent API usage — approaching Gemini rate/quota limit.'}
                 </div>
               )}
               <textarea

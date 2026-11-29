@@ -8,7 +8,14 @@ import { parseJsonBody } from './httpErrors.js';
 export function createSystemController(ctx: ServerContext) {
   return {
     getHealth: async (c: Context) => {
-      const kicad = await ctx.detectKicad(ctx.config.kicadCliPath);
+      const shouldProbe = c.req.query('probe') === '1';
+      const forceProbe = c.req.query('force') === '1';
+      const [kicad, quota] = await Promise.all([
+        ctx.detectKicad(ctx.config.kicadCliPath),
+        shouldProbe && ctx.transport.probeQuota
+          ? ctx.transport.probeQuota(forceProbe)
+          : Promise.resolve(ctx.transport.getQuotaHealth?.()),
+      ]);
       const payload: LabWareHealthResponse = {
         ok: true,
         version: '2.0.0-phase7',
@@ -19,6 +26,7 @@ export function createSystemController(ctx: ServerContext) {
           configured: ctx.transport.isConfigured,
           model: ctx.transport.defaultModel,
           proModel: ctx.transport.proModel,
+          ...(quota ? { quota } : {}),
         },
       };
       return c.json(payload);
@@ -97,8 +105,12 @@ export function createSystemController(ctx: ServerContext) {
         }
         ctx.transport.setRuntimeApiKey(key);
       }
+      const quota = ctx.transport.probeQuota
+        ? await ctx.transport.probeQuota(true)
+        : ctx.transport.getQuotaHealth?.();
       return c.json({
         ok: true,
+        quota,
         llm: ctx.transport.getKeySummary?.() ?? {
           provider: 'gemini',
           configured: ctx.transport.isConfigured,

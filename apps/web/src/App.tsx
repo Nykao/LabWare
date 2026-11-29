@@ -190,6 +190,37 @@ export function App() {
     ? (agent.pendingProposals[workspace.activeTab.schPath] ?? null)
     : null;
 
+  // Merge server proactive quota probe/telemetry with live client 429 detection
+  const serverQuota = workspace.health?.gemini.quota;
+  const effectiveGeminiQuota = (() => {
+    const serverState = serverQuota?.state;
+    const isExhausted =
+      agent.geminiQuota.exhausted ||
+      serverState === 'quota_exceeded' ||
+      serverState === 'auth_error';
+    const isWarning = !isExhausted && serverState === 'warning';
+    return {
+      state: isExhausted
+        ? serverState === 'auth_error'
+          ? ('auth_error' as const)
+          : ('quota_exceeded' as const)
+        : isWarning
+          ? ('warning' as const)
+          : workspace.health?.gemini.configured
+            ? ('ready' as const)
+            : ('unconfigured' as const),
+      exhausted: isExhausted,
+      warning: isWarning,
+      reason: agent.geminiQuota.reason ?? serverQuota?.reason,
+      updatedAt:
+        agent.geminiQuota.updatedAt ??
+        (serverQuota?.checkedAt ? new Date(serverQuota.checkedAt).toLocaleTimeString() : undefined),
+      recentRequests1m: serverQuota?.recentRequests1m,
+      recentTokens1h: serverQuota?.recentTokens1h,
+      coolingModels: serverQuota?.coolingModels,
+    };
+  })();
+
   const openLeftView = (view: ActivityView) => {
     setActivityView(view);
     if (viewportTier === 'narrow') {
@@ -338,7 +369,7 @@ export function App() {
               activeTab={workspace.activeTab}
               openSchPaths={workspace.tabs.map((t) => t.schPath)}
               health={workspace.health}
-              geminiQuota={agent.geminiQuota}
+              geminiQuota={effectiveGeminiQuota}
               density={settings.density}
               busy={busy}
               customRules={settings.customRules}
@@ -436,8 +467,9 @@ export function App() {
                 error={error}
                 lastFailedAction={agent.lastFailedAction}
                 geminiConfigured={Boolean(workspace.health?.gemini.configured)}
-                geminiQuota={agent.geminiQuota}
+                geminiQuota={effectiveGeminiQuota}
                 onOpenSettings={() => openLeftView('settings')}
+                onRecheckQuota={() => void workspace.refreshHealth(true)}
                 activeAiRun={agent.activeAiRun}
                 pendingArchitecture={agent.pendingArchitecture}
                 pendingProposal={activePendingProposal}
@@ -633,6 +665,9 @@ export function App() {
               density={settings.density}
               activeTab={workspace.activeTab}
               health={workspace.health}
+              geminiQuota={effectiveGeminiQuota}
+              onOpenSettings={() => openLeftView('settings')}
+              onRecheckQuota={() => void workspace.refreshHealth(true)}
               modelCatalog={settings.modelCatalog}
               selectedModel={settings.selectedModel}
               selectedEffort={settings.selectedEffort}
@@ -678,7 +713,7 @@ export function App() {
 
       <StatusBar
         health={workspace.health}
-        geminiQuota={agent.geminiQuota}
+        geminiQuota={effectiveGeminiQuota}
         activeTab={workspace.activeTab}
         totalErrors={totalErrors}
         totalWarnings={totalWarnings}

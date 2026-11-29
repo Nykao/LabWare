@@ -30,6 +30,7 @@ import type {
   AgentActivityItem,
   AgentMode,
   AiEffortLevel,
+  GeminiQuotaStatus,
   GeneratePromptPayload,
   InlineImageAttachment,
   ModelCatalogInfo,
@@ -45,6 +46,9 @@ interface AgentPanelProps {
   density?: WorkspaceDensity;
   activeTab: OpenSchematicTab | null;
   health: LabWareHealthResponse | null;
+  geminiQuota?: GeminiQuotaStatus;
+  onOpenSettings?: () => void;
+  onRecheckQuota?: () => void;
   modelCatalog: ModelCatalogInfo | null;
   selectedModel: string;
   selectedEffort: AiEffortLevel;
@@ -90,6 +94,9 @@ export function AgentPanel({
   density = 'default',
   activeTab,
   health,
+  geminiQuota,
+  onOpenSettings,
+  onRecheckQuota,
   modelCatalog,
   selectedModel,
   selectedEffort,
@@ -898,6 +905,56 @@ export function AgentPanel({
               <Sparkles size={11} aria-hidden="true" /> Fix {activeTab.validation.errorCount}{' '}
               Error{activeTab.validation.errorCount > 1 ? 's' : ''}
             </button>
+          </div>
+        )}
+
+        {geminiQuota?.exhausted && (
+          <div
+            className="banner-err"
+            role="alert"
+            style={{ flexDirection: 'column', gap: 5, padding: '6px 8px', fontSize: '0.74rem' }}
+          >
+            <div>
+              <strong>
+                {geminiQuota.state === 'auth_error'
+                  ? '✕ Invalid Gemini API Key'
+                  : '✕ Gemini Quota Exceeded'}
+              </strong>{' '}
+              — AI prompts will fail until you switch keys (local exact edits like{' '}
+              <code>Set R1 to 470</code> still work with 0 quota).
+            </div>
+            <div className="btn-row" style={{ gap: 5 }}>
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ minBlockSize: 26, padding: '2px 8px', fontSize: '0.72rem' }}
+                  onClick={onOpenSettings}
+                >
+                  Switch API Key
+                </button>
+              )}
+              {onRecheckQuota && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ minBlockSize: 26, padding: '2px 8px', fontSize: '0.72rem' }}
+                  disabled={busy}
+                  onClick={onRecheckQuota}
+                >
+                  <RefreshCw size={11} aria-hidden="true" /> Re-check
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {!geminiQuota?.exhausted && geminiQuota?.warning && (
+          <div
+            className="banner-info"
+            role="status"
+            style={{ padding: '5px 8px', fontSize: '0.73rem' }}
+          >
+            <strong>⚠ Approaching Quota:</strong> {geminiQuota.reason}
           </div>
         )}
 

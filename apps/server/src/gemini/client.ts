@@ -9,6 +9,10 @@ import {
   type Part,
   type Schema,
 } from '@google/genai';
+import type { GeminiQuotaHealth } from '@labware/core';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 
@@ -164,6 +168,8 @@ export interface GeminiTransport {
   generateWithTools<T>(req: ToolGroundedCallRequest<T>): Promise<{ data: T; meta: GeminiCallMeta }>;
   setRuntimeApiKey?(apiKey: string | null): void;
   getKeySummary?(): GeminiKeySummary;
+  getQuotaHealth?(): GeminiQuotaHealth;
+  probeQuota?(force?: boolean): Promise<GeminiQuotaHealth>;
 }
 
 const FALLBACK_FLASH_MODELS = [
@@ -183,6 +189,19 @@ const MODEL_HIGH_EFFORT_TIMEOUT_MS = 55_000;
 const MODEL_VIDEO_TIMEOUT_MS = 85_000;
 const MODEL_TRANSIENT_COOLDOWN_MS = 20_000;
 const MODEL_COOLDOWN_MS = 60 * 60 * 1000;
+const ACCOUNT_QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
+const PROBE_CACHE_TTL_MS = 5 * 60 * 1000;
+const WARN_REQUESTS_PER_MIN = 8;
+const WARN_TOKENS_PER_HOUR = 200_000;
+
+interface PersistedQuotaState {
+  keyHash: string;
+  state: GeminiQuotaHealth['state'];
+  reason?: string;
+  checkedAt?: string;
+  cooldownUntilMs?: number;
+  coolingModels?: string[];
+}
 
 function formatFriendlyGeminiError(err: unknown): Error {
   const raw = err instanceof Error ? err.message : String(err);
@@ -224,8 +243,18 @@ function maskApiKey(key: string | null): string | null {
 export class GoogleGenAiTransport implements GeminiTransport {
   private ai: GoogleGenAI | null;
   private readonly envApiKey: string | null;
+  private readonly quotaCachePath: string;
   private customApiKey: string | null = null;
   private readonly unhealthyUntil = new Map<string, number>();
+  private readonly requestTimestamps: number[] = [];
+  private readonly tokenEvents: Array<{ ts: number; tokens: number }> = [];
+  private quotaExceededUntilMs = 0;
+  private quotaReason: string | undefined;
+  private authErrorReason: string | undefined;
+  private lastProbeAtMs = 0;
+  private lastProbeSummary: string | undefined;
+  private diskHydrated = false;
+  private activeProbePromise: Promise<GeminiQuotaHealth> | null = null;
   readonly defaultModel: string;
   readonly proModel: string;
 
@@ -233,6 +262,7 @@ export class GoogleGenAiTransport implements GeminiTransport {
     this.defaultModel = config.geminiModel;
     this.proModel = config.geminiProModel;
     this.envApiKey = config.geminiApiKey?.trim() || null;
+    this.quotaCachePath = path.join(path.resolve(config.workspaceDir), '.labware-quota-state.json');
     this.ai = this.envApiKey ? new GoogleGenAI({ apiKey: this.envApiKey }) : null;
   }
 
@@ -240,13 +270,102 @@ export class GoogleGenAiTransport implements GeminiTransport {
     return this.ai !== null;
   }
 
+  private getEffectiveKeyHash(): string {
+    const key = this.customApiKey ?? this.envApiKey;
+    if (!key) return 'none';
+    return crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
+  }
+
+  private async hydrateFromDiskOnce(): Promise<void> {
+    if (this.diskHydrated) return;
+    this.diskHydrated = true;
+    try {
+      const raw = await fs.readFile(this.quotaCachePath, 'utf8');
+      const parsed = JSON.parse(raw) as PersistedQuotaState;
+      if (parsed.keyHash !== this.getEffectiveKeyHash()) return;
+      const now = Date.now();
+      if (parsed.state === 'quota_exceeded' && parsed.cooldownUntilMs && parsed.cooldownUntilMs > now) {
+        this.quotaExceededUntilMs = parsed.cooldownUntilMs;
+        this.quotaReason = parsed.reason;
+        this.lastProbeAtMs = parsed.checkedAt ? Date.parse(parsed.checkedAt) || now : now;
+        for (const m of parsed.coolingModels ?? []) {
+          this.unhealthyUntil.set(m, parsed.cooldownUntilMs);
+        }
+      } else if (parsed.state === 'auth_error' && parsed.reason) {
+        this.authErrorReason = parsed.reason;
+        this.lastProbeAtMs = parsed.checkedAt ? Date.parse(parsed.checkedAt) || now : now;
+      }
+    } catch {
+      // No prior cache file or unreadable — ignore
+    }
+  }
+
+  private persistQuotaState(health: GeminiQuotaHealth): void {
+    const payload: PersistedQuotaState = {
+      keyHash: this.getEffectiveKeyHash(),
+      state: health.state,
+      reason: health.reason,
+      checkedAt: health.checkedAt,
+      cooldownUntilMs: this.quotaExceededUntilMs > Date.now() ? this.quotaExceededUntilMs : undefined,
+      coolingModels: health.coolingModels,
+    };
+    void fs
+      .mkdir(path.dirname(this.quotaCachePath), { recursive: true })
+      .then(() => fs.writeFile(this.quotaCachePath, JSON.stringify(payload, null, 2), 'utf8'))
+      .catch(() => {});
+  }
+
+  private pruneUsageWindows(now = Date.now()): void {
+    const minAgo = now - 60_000;
+    while (this.requestTimestamps.length > 0 && this.requestTimestamps[0]! < minAgo) {
+      this.requestTimestamps.shift();
+    }
+    const hourAgo = now - 60 * 60 * 1000;
+    while (this.tokenEvents.length > 0 && this.tokenEvents[0]!.ts < hourAgo) {
+      this.tokenEvents.shift();
+    }
+  }
+
+  private recordSuccessfulUsage(response: GenerateContentResponse): void {
+    const now = Date.now();
+    this.requestTimestamps.push(now);
+    const totalTokens = response.usageMetadata?.totalTokenCount ?? 0;
+    if (totalTokens > 0) {
+      this.tokenEvents.push({ ts: now, tokens: totalTokens });
+    }
+    this.pruneUsageWindows(now);
+    if (this.quotaExceededUntilMs > 0 || this.authErrorReason) {
+      this.quotaExceededUntilMs = 0;
+      this.quotaReason = undefined;
+      this.authErrorReason = undefined;
+      this.persistQuotaState(this.getQuotaHealth());
+    }
+  }
+
+  private markQuotaExhausted(reason: string): void {
+    const now = Date.now();
+    this.quotaExceededUntilMs = now + ACCOUNT_QUOTA_COOLDOWN_MS;
+    this.quotaReason = reason;
+    this.lastProbeAtMs = now;
+    this.persistQuotaState(this.getQuotaHealth());
+  }
+
   setRuntimeApiKey(apiKey: string | null): void {
     const cleaned = apiKey?.trim() || null;
     this.customApiKey = cleaned;
     const effective = this.customApiKey ?? this.envApiKey;
     this.ai = effective ? new GoogleGenAI({ apiKey: effective }) : null;
-    // Reset any prior key's quota cooldowns immediately when switching API keys
+    // Reset any prior key's quota cooldowns & telemetry immediately when switching API keys
     this.unhealthyUntil.clear();
+    this.quotaExceededUntilMs = 0;
+    this.quotaReason = undefined;
+    this.authErrorReason = undefined;
+    this.lastProbeAtMs = 0;
+    this.lastProbeSummary = undefined;
+    this.requestTimestamps.length = 0;
+    this.tokenEvents.length = 0;
+    this.diskHydrated = true;
+    this.persistQuotaState(this.getQuotaHealth());
   }
 
   getKeySummary(): GeminiKeySummary {
@@ -257,6 +376,187 @@ export class GoogleGenAiTransport implements GeminiTransport {
       source: this.customApiKey ? 'custom' : this.envApiKey ? 'env' : 'none',
       maskedKey: maskApiKey(effective),
     };
+  }
+
+  getQuotaHealth(): GeminiQuotaHealth {
+    const now = Date.now();
+    this.pruneUsageWindows(now);
+    const recentRequests1m = this.requestTimestamps.length;
+    const recentTokens1h = this.tokenEvents.reduce((acc, ev) => acc + ev.tokens, 0);
+    const coolingModels = Array.from(this.unhealthyUntil.entries())
+      .filter(([, until]) => until > now)
+      .map(([model]) => model);
+
+    const checkedAt = this.lastProbeAtMs ? new Date(this.lastProbeAtMs).toISOString() : undefined;
+
+    if (!this.isConfigured) {
+      return {
+        state: 'unconfigured',
+        reason: 'GEMINI_API_KEY is not configured. Open Settings to add a key.',
+        checkedAt,
+        coolingModels,
+        recentRequests1m,
+        recentTokens1h,
+      };
+    }
+
+    if (this.authErrorReason) {
+      return {
+        state: 'auth_error',
+        reason: this.authErrorReason,
+        checkedAt,
+        coolingModels,
+        recentRequests1m,
+        recentTokens1h,
+      };
+    }
+
+    if (this.quotaExceededUntilMs > now) {
+      return {
+        state: 'quota_exceeded',
+        reason:
+          this.quotaReason ||
+          'Gemini API quota reached (HTTP 429). Update your API key in Settings or wait for quota reset.',
+        checkedAt,
+        cooldownUntil: new Date(this.quotaExceededUntilMs).toISOString(),
+        coolingModels,
+        recentRequests1m,
+        recentTokens1h,
+      };
+    }
+
+    if (
+      coolingModels.length > 0 ||
+      recentRequests1m >= WARN_REQUESTS_PER_MIN ||
+      recentTokens1h >= WARN_TOKENS_PER_HOUR
+    ) {
+      const reasons: string[] = [];
+      if (coolingModels.length > 0) {
+        reasons.push(`${coolingModels.join(', ')} in cooldown (fallback active)`);
+      }
+      if (recentRequests1m >= WARN_REQUESTS_PER_MIN) {
+        reasons.push(`high rate (${recentRequests1m} req/min)`);
+      }
+      if (recentTokens1h >= WARN_TOKENS_PER_HOUR) {
+        reasons.push(`high token usage (~${Math.round(recentTokens1h / 1000)}k tok/hr)`);
+      }
+      return {
+        state: 'warning',
+        reason: `Approaching Gemini limit: ${reasons.join(' · ')}.`,
+        checkedAt,
+        coolingModels,
+        recentRequests1m,
+        recentTokens1h,
+      };
+    }
+
+    return {
+      state: 'ready',
+      reason: this.lastProbeSummary,
+      checkedAt,
+      coolingModels,
+      recentRequests1m,
+      recentTokens1h,
+    };
+  }
+
+  /**
+   * Proactive ultra-lightweight 1-token preflight check (cached for 5 min unless forced).
+   * Detects HTTP 429 quota exhaustion or invalid keys BEFORE the user submits a prompt!
+   */
+  async probeQuota(force = false): Promise<GeminiQuotaHealth> {
+    await this.hydrateFromDiskOnce();
+    if (!this.ai) return this.getQuotaHealth();
+
+    const now = Date.now();
+    if (!force) {
+      if (this.quotaExceededUntilMs > now) return this.getQuotaHealth();
+      if (this.lastProbeAtMs > 0 && now - this.lastProbeAtMs < PROBE_CACHE_TTL_MS) {
+        return this.getQuotaHealth();
+      }
+    }
+
+    if (this.activeProbePromise) return this.activeProbePromise;
+
+    this.activeProbePromise = (async () => {
+      const probeModels = Array.from(
+        new Set([this.defaultModel, 'gemini-4-neon', 'gemini-3.5-flash'].filter(Boolean)),
+      ).slice(0, 2);
+
+      let quota429Count = 0;
+      let sawTransient = false;
+      const notes: string[] = [];
+
+      for (const modelId of probeModels) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(new Error('Probe timeout')), 5_500);
+        try {
+          const thinking = resolveThinkingConfigForModel(modelId, {
+            thinkingLevel: ThinkingLevel.MINIMAL,
+          });
+          await this.ai!.models.generateContent({
+            model: modelId,
+            contents: 'ok',
+            config: {
+              maxOutputTokens: 1,
+              ...(thinking ? { thinkingConfig: thinking } : {}),
+              abortSignal: controller.signal,
+              httpOptions: { timeout: 5_500 },
+            },
+          });
+          clearTimeout(timer);
+          this.unhealthyUntil.delete(modelId);
+          this.quotaExceededUntilMs = 0;
+          this.quotaReason = undefined;
+          this.authErrorReason = undefined;
+          this.lastProbeAtMs = Date.now();
+          this.lastProbeSummary = sawTransient
+            ? `Primary busy; backup ${modelId} verified ready.`
+            : `Verified live (${modelId}).`;
+          const health = this.getQuotaHealth();
+          this.persistQuotaState(health);
+          return health;
+        } catch (err) {
+          clearTimeout(timer);
+          const msg = err instanceof Error ? err.message : String(err);
+          const isAuth = /\b(401|403)\b|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg);
+          const is429 = /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(msg);
+          if (isAuth) {
+            this.authErrorReason =
+              'Gemini API key was rejected (HTTP 401/403). Open Settings to update your key.';
+            this.lastProbeAtMs = Date.now();
+            const health = this.getQuotaHealth();
+            this.persistQuotaState(health);
+            return health;
+          }
+          if (is429) {
+            quota429Count += 1;
+            this.unhealthyUntil.set(modelId, Date.now() + MODEL_COOLDOWN_MS);
+            notes.push(`${modelId} (429 quota)`);
+            // If the default model itself is out of quota OR we saw 429 on fallback after transient failure, flag exhausted immediately!
+            if (modelId === this.defaultModel || quota429Count >= 1) {
+              this.markQuotaExhausted(
+                `Gemini API quota reached (HTTP 429 on ${notes.join(', ')}). Open Settings to switch API keys or wait for quota reset.`,
+              );
+              return this.getQuotaHealth();
+            }
+          } else {
+            sawTransient = true;
+            this.unhealthyUntil.set(modelId, Date.now() + MODEL_TRANSIENT_COOLDOWN_MS);
+            notes.push(`${modelId} (busy/timeout)`);
+          }
+        }
+      }
+
+      this.lastProbeAtMs = Date.now();
+      const health = this.getQuotaHealth();
+      this.persistQuotaState(health);
+      return health;
+    })().finally(() => {
+      this.activeProbePromise = null;
+    });
+
+    return this.activeProbePromise;
   }
 
   private getModelCandidates(preferred: string): string[] {
@@ -277,6 +577,15 @@ export class GoogleGenAiTransport implements GeminiTransport {
     if (!this.ai) {
       throw new Error(
         'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY to .env to use live AI features.',
+      );
+    }
+
+    await this.hydrateFromDiskOnce();
+    // Instant fail-fast (< 5ms) when quota is already confirmed exhausted for this key!
+    if (this.quotaExceededUntilMs > Date.now()) {
+      throw new Error(
+        this.quotaReason ||
+          'Gemini API quota exceeded (HTTP 429). Open Settings (gear icon) to set another/billed API key, or click Re-check Quota after your limit resets.',
       );
     }
 
@@ -338,6 +647,7 @@ export class GoogleGenAiTransport implements GeminiTransport {
         clearTimeout(timer);
         if (opts.signal) opts.signal.removeEventListener('abort', onParentAbort);
         this.unhealthyUntil.delete(candidate);
+        this.recordSuccessfulUsage(response);
         return { response, modelUsed: candidate, fallbackEvents };
       } catch (err) {
         clearTimeout(timer);
@@ -362,9 +672,9 @@ export class GoogleGenAiTransport implements GeminiTransport {
         if (is429) {
           consecutive429 += 1;
           if (consecutive429 >= 2) {
-            throw new Error(
-              `Gemini API quota exceeded (HTTP 429) on ${fallbackEvents.join(' and ')}. Open Settings (gear icon) to set another/billed API key, or wait for your Google AI Studio quota to reset.`,
-            );
+            const quotaMsg = `Gemini API quota exceeded (HTTP 429) on ${fallbackEvents.join(' and ')}. Open Settings (gear icon) to set another/billed API key, or wait for your Google AI Studio quota to reset.`;
+            this.markQuotaExhausted(quotaMsg);
+            throw new Error(quotaMsg);
           }
         } else {
           consecutive429 = 0;

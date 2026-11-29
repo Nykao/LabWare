@@ -20,6 +20,13 @@ export interface InlineImageAttachment {
   name?: string;
 }
 
+export interface VideoUrlAttachment {
+  uri: string;
+  startOffsetSec?: number;
+  endOffsetSec?: number;
+  fps?: number;
+}
+
 export interface ModelCatalogItem {
   id: string;
   label: string;
@@ -114,6 +121,7 @@ export interface StructuredCallRequest<T> {
   modelOverride?: string;
   effort?: AiEffortLevel;
   attachments?: InlineImageAttachment[];
+  videoUrls?: VideoUrlAttachment[];
   maxRetries?: number;
   signal?: AbortSignal;
   deadlineMs?: number;
@@ -172,6 +180,7 @@ const FALLBACK_FLASH_MODELS = [
 
 const MODEL_CALL_TIMEOUT_MS = 25_000;
 const MODEL_HIGH_EFFORT_TIMEOUT_MS = 55_000;
+const MODEL_VIDEO_TIMEOUT_MS = 85_000;
 const MODEL_TRANSIENT_COOLDOWN_MS = 20_000;
 const MODEL_COOLDOWN_MS = 60 * 60 * 1000;
 
@@ -263,7 +272,7 @@ export class GoogleGenAiTransport implements GeminiTransport {
   private async callWithFallback(
     preferredModel: string,
     paramsWithoutModel: Omit<GenerateContentParameters, 'model'>,
-    opts: { signal?: AbortSignal; deadlineMs?: number } = {},
+    opts: { signal?: AbortSignal; deadlineMs?: number; hasVideo?: boolean } = {},
   ): Promise<{ response: GenerateContentResponse; modelUsed: string; fallbackEvents: string[] }> {
     if (!this.ai) {
       throw new Error(
@@ -293,8 +302,9 @@ export class GoogleGenAiTransport implements GeminiTransport {
         candidate,
         paramsWithoutModel.config?.thinkingConfig,
       );
-      const baseTimeoutMs =
-        resolvedThinking?.thinkingLevel === ThinkingLevel.HIGH
+      const baseTimeoutMs = opts.hasVideo
+        ? MODEL_VIDEO_TIMEOUT_MS
+        : resolvedThinking?.thinkingLevel === ThinkingLevel.HIGH
           ? MODEL_HIGH_EFFORT_TIMEOUT_MS
           : MODEL_CALL_TIMEOUT_MS;
       const remainingMs = opts.deadlineMs ? Math.max(2_000, opts.deadlineMs - Date.now()) : baseTimeoutMs;
@@ -379,14 +389,35 @@ export class GoogleGenAiTransport implements GeminiTransport {
     let lastError = '';
     let modelUsed = preferredModel;
 
+    const hasVideo = Boolean(req.videoUrls && req.videoUrls.length > 0);
     const buildContents = (promptText: string): Content[] | string => {
-      if (!req.attachments || req.attachments.length === 0) return promptText;
-      const parts: Part[] = [{ text: promptText }];
-      for (const att of req.attachments) {
+      if (
+        (!req.attachments || req.attachments.length === 0) &&
+        (!req.videoUrls || req.videoUrls.length === 0)
+      ) {
+        return promptText;
+      }
+      const parts: Part[] = [];
+      for (const v of req.videoUrls ?? []) {
+        const videoMetadata =
+          v.startOffsetSec !== undefined || v.endOffsetSec !== undefined || v.fps !== undefined
+            ? {
+                ...(v.startOffsetSec !== undefined ? { startOffset: `${v.startOffsetSec}s` } : {}),
+                ...(v.endOffsetSec !== undefined ? { endOffset: `${v.endOffsetSec}s` } : {}),
+                ...(v.fps !== undefined ? { fps: v.fps } : {}),
+              }
+            : undefined;
+        parts.push({
+          fileData: { fileUri: v.uri, mimeType: 'video/mp4' },
+          ...(videoMetadata ? { videoMetadata } : {}),
+        });
+      }
+      for (const att of req.attachments ?? []) {
         if (att.dataBase64 && att.mimeType) {
           parts.push({ inlineData: { mimeType: att.mimeType, data: att.dataBase64 } });
         }
       }
+      parts.push({ text: promptText });
       return [{ role: 'user', parts }];
     };
 
@@ -410,7 +441,7 @@ export class GoogleGenAiTransport implements GeminiTransport {
             thinkingConfig: { thinkingLevel: mapEffortToThinkingLevel(req.effort) },
           },
         },
-        { signal: req.signal, deadlineMs: req.deadlineMs },
+        { signal: req.signal, deadlineMs: req.deadlineMs, hasVideo },
       );
       modelUsed = res.modelUsed;
       if (res.fallbackEvents.length > 0) allFallbacks = [...allFallbacks, ...res.fallbackEvents];
@@ -453,12 +484,28 @@ export class GoogleGenAiTransport implements GeminiTransport {
     const toolTranscript: Array<{ tool: string; args: unknown; result: Record<string, unknown> }> = [];
     let activeModel = preferredModel;
     const maxTurns = req.maxToolTurns ?? 3;
-    const initialParts: Part[] = [{ text: req.prompt }];
+    const hasVideo = Boolean(req.videoUrls && req.videoUrls.length > 0);
+    const initialParts: Part[] = [];
+    for (const v of req.videoUrls ?? []) {
+      const videoMetadata =
+        v.startOffsetSec !== undefined || v.endOffsetSec !== undefined || v.fps !== undefined
+          ? {
+              ...(v.startOffsetSec !== undefined ? { startOffset: `${v.startOffsetSec}s` } : {}),
+              ...(v.endOffsetSec !== undefined ? { endOffset: `${v.endOffsetSec}s` } : {}),
+              ...(v.fps !== undefined ? { fps: v.fps } : {}),
+            }
+          : undefined;
+      initialParts.push({
+        fileData: { fileUri: v.uri, mimeType: 'video/mp4' },
+        ...(videoMetadata ? { videoMetadata } : {}),
+      });
+    }
     for (const att of req.attachments ?? []) {
       if (att.dataBase64 && att.mimeType) {
         initialParts.push({ inlineData: { mimeType: att.mimeType, data: att.dataBase64 } });
       }
     }
+    initialParts.push({ text: req.prompt });
     const history: Content[] = [{ role: 'user', parts: initialParts }];
 
     let toolFallbacks: string[] = [];
@@ -480,7 +527,7 @@ export class GoogleGenAiTransport implements GeminiTransport {
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           },
         },
-        { signal: req.signal, deadlineMs: req.deadlineMs },
+        { signal: req.signal, deadlineMs: req.deadlineMs, hasVideo },
       );
       activeModel = modelUsed;
       if (fallbackEvents.length > 0) toolFallbacks = [...toolFallbacks, ...fallbackEvents];

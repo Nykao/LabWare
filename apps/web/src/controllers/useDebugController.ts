@@ -7,7 +7,12 @@ import {
 } from 'react';
 import { diagnoseWithAiApi, fetchDebugReportApi } from '../models/apiClient';
 import { nowTimeStr } from '../models/sessionStorage';
-import type { AgentActivityItem, AgentMode, OutputLogEntry } from '../types/ide';
+import type {
+  AgentActivityItem,
+  AgentMode,
+  OutputLogEntry,
+  TerminalTraceEntry,
+} from '../types/ide';
 
 export function useDebugController(params: {
   activeRunIdRef: MutableRefObject<string | null>;
@@ -31,6 +36,7 @@ export function useDebugController(params: {
   } = params;
 
   const [logs, setLogs] = useState<OutputLogEntry[]>([]);
+  const [terminalTrace, setTerminalTrace] = useState<TerminalTraceEntry[]>([]);
 
   const appendLog = useCallback(
     (level: OutputLogEntry['level'], source: string, message: string) => {
@@ -48,7 +54,31 @@ export function useDebugController(params: {
     [],
   );
 
+  const appendTerminalTrace = useCallback(
+    (
+      kind: TerminalTraceEntry['kind'],
+      title: string,
+      detail?: string,
+      meta?: string,
+    ) => {
+      setTerminalTrace((prev) => [
+        ...prev.slice(-199),
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          createdAtMs: Date.now(),
+          timestamp: nowTimeStr(),
+          kind,
+          title,
+          detail,
+          meta,
+        },
+      ]);
+    },
+    [],
+  );
+
   const clearLogs = useCallback(() => setLogs([]), []);
+  const clearTerminalTrace = useCallback(() => setTerminalTrace([]), []);
 
   const handleCopyDebugReport = useCallback(
     async (schPath?: string): Promise<boolean> => {
@@ -87,6 +117,11 @@ export function useDebugController(params: {
       setBusy(true);
       setRightOpen(true);
       appendLog('info', 'debug', 'Running AI diagnostic report over recent logs & KiCad netlist…');
+      appendTerminalTrace(
+        'prompt',
+        'AI Diagnostic Report',
+        errorMessage ?? error ?? 'Inspecting recent logs & KiCad netlist',
+      );
       try {
         const { ok, status, data } = await diagnoseWithAiApi({
           schPath,
@@ -113,6 +148,12 @@ export function useDebugController(params: {
             steps: data.diagnosis!.technicalEvidence,
           },
         ]);
+        appendTerminalTrace(
+          'answer',
+          `AI Diagnosis (${data.diagnosis.category})`,
+          `${data.diagnosis.rootCause}\n${data.diagnosis.recommendedSteps.map((s) => `• ${s}`).join('\n')}`,
+          data.modelUsed,
+        );
         appendLog(
           'ok',
           'debug',
@@ -136,13 +177,17 @@ export function useDebugController(params: {
       setActivity,
       setError,
       appendLog,
+      appendTerminalTrace,
     ],
   );
 
   return {
     logs,
+    terminalTrace,
     appendLog,
+    appendTerminalTrace,
     clearLogs,
+    clearTerminalTrace,
     handleCopyDebugReport,
     handleDebugWithAi,
   };

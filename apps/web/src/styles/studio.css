@@ -852,39 +852,6 @@ body,
   animation: labware-spin 1s linear infinite;
 }
 
-/* Live AI Progress Bar (notes.md UX) */
-.ai-progress-track {
-  position: relative;
-  inline-size: 100%;
-  block-size: 4px;
-  border-radius: 999px;
-  background: var(--bg-hover);
-  overflow: hidden;
-}
-
-@keyframes labware-indeterminate {
-  0% {
-    inset-inline-start: -35%;
-    inline-size: 35%;
-  }
-  50% {
-    inset-inline-start: 35%;
-    inline-size: 45%;
-  }
-  100% {
-    inset-inline-start: 100%;
-    inline-size: 35%;
-  }
-}
-
-.ai-progress-bar {
-  position: absolute;
-  inset-block: 0;
-  border-radius: 999px;
-  background: var(--accent);
-  animation: labware-indeterminate 1.4s ease-in-out infinite;
-}
-
 /* Review First Before/After Diff Banner */
 .review-diff-bar {
   flex-shrink: 0;

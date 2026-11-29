@@ -25,20 +25,29 @@ import type {
   InlineImageAttachment,
 } from '../gemini/client.js';
 import type { ArchitecturePlanStore } from './architectureStore.js';
-import { fetchSpecUrlExcerpt, formatBomPromptSection } from './inputIngestion.js';
+import {
+  detectUnsupportedVideoUrlPrompt,
+  extractYouTubeVideoRef,
+  fetchSpecUrlExcerpt,
+  formatBomPromptSection,
+} from './inputIngestion.js';
 import {
   CIRCUIT_BLUEPRINT_GEMINI_SCHEMA,
   EE_DESIGN_AUDIT_GEMINI_SCHEMA,
   EeDesignAuditSchema,
   SYSTEM_ARCHITECTURE_GEMINI_SCHEMA,
   SystemArchitectureSpecSchema,
+  VIDEO_CIRCUIT_EXTRACTION_GEMINI_SCHEMA,
+  VideoCircuitExtractionSchema,
   type EeDesignAudit,
   type SystemArchitectureSpec,
+  type VideoCircuitExtraction,
 } from './schemas.js';
 import { createSymbolToolExecutor } from './symbolTools.js';
 
 export type GenerationStageName =
   | 'Safety'
+  | 'Video Analysis'
   | 'System Architecture'
   | 'Symbol Lookup & Synthesis'
   | 'Schematic Compilation'
@@ -278,6 +287,21 @@ export async function runGenerationPipeline(options: RunGenerationOptions): Prom
     await emit({ type: 'safety_declined', ...declined });
     return { declined };
   }
+
+  const unsupportedVideo = detectUnsupportedVideoUrlPrompt(options.prompt, {
+    hasImage: Boolean(options.image),
+    hasBom: Boolean(options.bomText?.trim()),
+  });
+  if (unsupportedVideo) {
+    await emit({
+      type: 'stage_complete',
+      stage: 'Safety',
+      durationMs: Math.round(performance.now() - safetyStart),
+      detail: 'Detected video URL without screenshot or parts list — cannot watch video stream directly.',
+    });
+    await emit({ type: 'error', message: unsupportedVideo.message });
+    return {};
+  }
   const { complexity, subsystems: detectedSubsystems } = classifyPromptComplexity(options.prompt);
   await emit({
     type: 'stage_complete',
@@ -297,7 +321,7 @@ export async function runGenerationPipeline(options: RunGenerationOptions): Prom
   }
 
   let urlContextSection = '';
-  if (options.specUrl?.trim()) {
+  if (options.specUrl?.trim() && !extractYouTubeVideoRef(options.specUrl)) {
     try {
       const fetched = await fetchSpecUrlExcerpt(options.specUrl.trim());
       urlContextSection = `\n\nSPECIFICATION URL REFERENCE (${fetched.url} — ${fetched.title}):\n${fetched.excerpt}`;
@@ -315,11 +339,79 @@ export async function runGenerationPipeline(options: RunGenerationOptions): Prom
     : '';
   const attachments = options.image ? [options.image] : undefined;
 
+  // Stage 0 (Optional): Native Gemini YouTube Video Analysis via fileData + videoMetadata
+  let videoContextSection = '';
+  let effectivePromptForClassification = options.prompt;
+  const youtubeRef = extractYouTubeVideoRef(options.prompt) ?? (options.specUrl ? extractYouTubeVideoRef(options.specUrl) : null);
+  if (youtubeRef) {
+    const vidStart = performance.now();
+    const segmentLabel =
+      youtubeRef.startOffsetSec !== undefined && youtubeRef.endOffsetSec !== undefined
+        ? ` (focused window ${youtubeRef.startOffsetSec}s–${youtubeRef.endOffsetSec}s around t=${youtubeRef.timestampSec}s)`
+        : '';
+    await emit({
+      type: 'stage_start',
+      stage: 'Video Analysis',
+      detail: `Watching YouTube video ${youtubeRef.canonicalUrl}${segmentLabel} via Gemini multimodal vision…`,
+    });
+
+    const videoRes = await options.transport.generateStructured<VideoCircuitExtraction>({
+      stageName: 'YouTube Video Circuit Extraction',
+      systemInstruction:
+        'You are a Senior Electronics Engineer watching a YouTube tutorial/electronics video. Extract the exact schematic, components, values/part numbers, power rails, and pin-to-pin wiring shown or explained in the video. Be faithful to the video; never invent unrelated circuits. If the video involves hazardous AC mains (>50V), note it clearly in safetyWarnings.',
+      prompt: `Watch this YouTube video${segmentLabel} and extract the complete electronics circuit specification requested by the user:\n\nUSER PROMPT: "${options.prompt}"\n\nList every visible/mentioned component, exact value, power rail, and wiring connection so a KiCad schematic can be compiled accurately.`,
+      responseSchema: VIDEO_CIRCUIT_EXTRACTION_GEMINI_SCHEMA,
+      zodSchema: VideoCircuitExtractionSchema,
+      modelOverride: options.model,
+      effort: 'medium',
+      videoUrls: [
+        {
+          uri: youtubeRef.canonicalUrl,
+          startOffsetSec: youtubeRef.startOffsetSec,
+          endOffsetSec: youtubeRef.endOffsetSec,
+          fps: 0.5,
+        },
+      ],
+      signal: options.signal,
+      deadlineMs: options.deadlineMs,
+    });
+
+    const extracted = videoRes.data;
+    videoContextSection = `\n\nEXTRACTED CIRCUIT FROM YOUTUBE VIDEO (${youtubeRef.canonicalUrl}):\n${JSON.stringify(extracted, null, 2)}\nImplement this exact extracted circuit using verified KiCad/Maker symbols.`;
+    effectivePromptForClassification = `${options.prompt} ${extracted.videoTitleOrTopic} ${extracted.circuitSummary} ${extracted.components.map((c) => `${c.name} ${c.valueOrPartNumber}`).join(' ')}`;
+
+    await emit({
+      type: 'stage_complete',
+      stage: 'Video Analysis',
+      durationMs: Math.round(performance.now() - vidStart),
+      detail: `Extracted "${extracted.videoTitleOrTopic}" (${extracted.components.length} parts, ${extracted.connections.length} wiring notes via ${videoRes.meta.model}).`,
+    });
+
+    // Re-check safety against extracted video content (e.g. if video shows 230V AC mains!)
+    const videoSafety = checkPromptSafety(effectivePromptForClassification);
+    if (!videoSafety.allowed) {
+      const declined = {
+        reason: videoSafety.reason ?? 'Unsafe voltage or AC mains circuit detected in video.',
+        detectedHazard: videoSafety.detectedHazard ?? 'High voltage / AC mains',
+        safeAlternative:
+          videoSafety.safeAlternative ?? 'Use a safe low-voltage (≤24V DC) isolated circuit instead.',
+      };
+      await emit({ type: 'safety_declined', ...declined });
+      return { declined };
+    }
+  }
+
+  const finalComplexityInfo = youtubeRef
+    ? classifyPromptComplexity(effectivePromptForClassification)
+    : { complexity, subsystems: detectedSubsystems };
+  const effectiveComplexity = finalComplexityInfo.complexity;
+  const effectiveSubsystems = finalComplexityInfo.subsystems;
+
   // Stage A: System Architect (runs for complex ≥3-subsystem prompts OR explicit Plan-First mode)
   let architecture: SystemArchitectureSpec | null = options.approvedArchitecture ?? null;
   let modelUsed = options.model?.trim() || options.transport.defaultModel;
 
-  const shouldRunArchitect = !architecture && (Boolean(options.planFirst) || complexity === 'complex');
+  const shouldRunArchitect = !architecture && (Boolean(options.planFirst) || effectiveComplexity === 'complex');
   if (shouldRunArchitect) {
     const archStart = performance.now();
     await emit({
@@ -328,16 +420,18 @@ export async function runGenerationPipeline(options: RunGenerationOptions): Prom
       detail: 'Designing system requirements, voltage domains, current budget & mandatory IC support parts…',
     });
 
-    const archEffort = resolveEffortForStage(options.effort, complexity, 'architect');
+    const archEffort = resolveEffortForStage(options.effort, effectiveComplexity, 'architect');
     const archRes = await options.transport.generateStructured<SystemArchitectureSpec>({
       stageName: 'System Architecture',
       systemInstruction: SYSTEM_ARCHITECT_PROMPT,
-      prompt: `Create a bench-ready electronics architecture specification for this request:\n\n"${options.prompt}"${bomSection}${urlContextSection}${customRulesSection}${imageSection}`,
+      prompt: `Create a bench-ready electronics architecture specification for this request:\n\n"${options.prompt}"${videoContextSection}${bomSection}${urlContextSection}${customRulesSection}${imageSection}`,
       responseSchema: SYSTEM_ARCHITECTURE_GEMINI_SCHEMA,
       zodSchema: SystemArchitectureSpecSchema,
       modelOverride: options.model,
       effort: archEffort,
       attachments,
+      signal: options.signal,
+      deadlineMs: options.deadlineMs,
     });
     architecture = archRes.data;
     modelUsed = archRes.meta.model;
@@ -354,15 +448,15 @@ export async function runGenerationPipeline(options: RunGenerationOptions): Prom
       const staged = options.architectureStore?.create({
         prompt: options.prompt,
         architecture,
-        subsystemsDetected: detectedSubsystems,
+        subsystemsDetected: effectiveSubsystems,
       });
       const planId = staged?.id ?? `arch-${Date.now()}`;
       await emit({
         type: 'architecture_proposal',
         planId,
         architecture,
-        complexity,
-        subsystemsDetected: detectedSubsystems,
+        complexity: effectiveComplexity,
+        subsystemsDetected: effectiveSubsystems,
         telemetry: {
           totalMs: Math.round(performance.now() - totalStart),
           model: modelUsed,
@@ -400,11 +494,11 @@ export async function runGenerationPipeline(options: RunGenerationOptions): Prom
     systemInstruction: fullSystemPrompt,
     toolPhaseInstruction:
       'If all components you need are already listed in the verified quick-reference above, do not make redundant tool calls — respond immediately. Otherwise, batch all search_symbols and get_symbol_pins calls in parallel (use real KiCad IC symbols like RF_AM_FM:Si4735, Amplifier_Audio:LM386/PAM8403, Device:RotaryEncoder_Switch rather than generic connector placeholders).',
-    prompt: `Design a complete, safe, buildable KiCad schematic for this maker request:\n\n"${options.prompt}"${architectureSection}${bomSection}${urlContextSection}${customRulesSection}${imageSection}\n\nInclude clear per-part "why" rationales and exact verified pins.`,
+    prompt: `Design a complete, safe, buildable KiCad schematic for this maker request:\n\n"${options.prompt}"${videoContextSection}${architectureSection}${bomSection}${urlContextSection}${customRulesSection}${imageSection}\n\nInclude clear per-part "why" rationales and exact verified pins.`,
     responseSchema: CIRCUIT_BLUEPRINT_GEMINI_SCHEMA,
     zodSchema: CircuitBlueprintSchema,
     modelOverride: options.model,
-    effort: resolveEffortForStage(options.effort, complexity, 'engineer'),
+    effort: resolveEffortForStage(options.effort, effectiveComplexity, 'engineer'),
     attachments,
     toolExecutor,
     signal: options.signal,

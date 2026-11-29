@@ -58,11 +58,22 @@ function streamTrackedRun(
       return writeChain;
     };
 
+    const startedAt = Date.now();
+    const heartbeat = setInterval(() => {
+      if (closed) return;
+      void sendEvent('heartbeat', {
+        type: 'heartbeat',
+        runId,
+        elapsedMs: Date.now() - startedAt,
+      });
+    }, 5_000);
+
     const unsub = ctx.runRegistry.subscribe(runId, (ev) => {
       void sendEvent(ev.eventName, ev.payload);
     });
     stream.onAbort(() => {
       closed = true;
+      clearInterval(heartbeat);
       unsub();
     });
 
@@ -70,13 +81,17 @@ function streamTrackedRun(
       void sendEvent(ev.eventName, ev.payload);
     }
 
-    await Promise.race([
-      pipelinePromise,
-      new Promise<void>((resolve) => {
-        stream.onAbort(() => resolve());
-      }),
-    ]);
-    unsub();
+    try {
+      await Promise.race([
+        pipelinePromise,
+        new Promise<void>((resolve) => {
+          stream.onAbort(() => resolve());
+        }),
+      ]);
+    } finally {
+      clearInterval(heartbeat);
+      unsub();
+    }
     await writeChain;
   });
 }
@@ -181,6 +196,9 @@ export function createAgentController(ctx: ServerContext) {
         let ercAfter: { errors: number; warnings: number } | undefined;
         try {
           const symbolIndex = await ctx.getSymbolIndex();
+          const hasYouTubeUrl = /(?:youtube\.com\/|youtu\.be\/)/i.test(
+            `${prompt} ${body.specUrl ?? ''}`,
+          );
           await runGenerationPipeline({
             prompt,
             workspaceDir: ctx.config.workspaceDir,
@@ -198,7 +216,7 @@ export function createAgentController(ctx: ServerContext) {
             approvedArchitecture,
             userTweaks: body.userTweaks,
             signal: runSignal,
-            deadlineMs: Date.now() + 110_000,
+            deadlineMs: Date.now() + (hasYouTubeUrl ? 180_000 : 110_000),
             onEvent: (ev) => {
               if (ev.type === 'result') {
                 lastSchPath = String(ev.project.schPath ?? '');

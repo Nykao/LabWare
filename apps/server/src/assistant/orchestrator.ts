@@ -22,6 +22,10 @@ import type {
   InlineImageAttachment,
 } from '../gemini/client.js';
 import { createSymbolToolExecutor } from '../generator/symbolTools.js';
+import {
+  detectUnsupportedVideoUrlPrompt,
+  extractYouTubeVideoRef,
+} from '../generator/inputIngestion.js';
 import { runBlueprintEditPath, type EditExecutionResult } from './blueprintEditService.js';
 import { runDeltaOrAskPath } from './deltaEditService.js';
 import { validateStagedSchematic } from './deltaOpConverter.js';
@@ -187,6 +191,31 @@ export async function runAssistantPipeline(options: RunAssistantOptions): Promis
   const opened = await openKicadProject(options.schPath);
   const baseSha256 = options.expectedSha256 ?? opened.sha256;
 
+  // Fast Video URL Pre-Check (<10 ms) when user pastes a video link without screenshot/circuit description
+  const unsupportedVideo = detectUnsupportedVideoUrlPrompt(options.prompt, {
+    hasImage: Boolean(options.image),
+  });
+  if (unsupportedVideo) {
+    await emit({
+      type: 'stage_complete',
+      stage: contextStage,
+      durationMs: Math.round(performance.now() - ctxStart),
+      detail: 'Detected video URL without screenshot or circuit description.',
+    });
+    await emit({
+      type: 'assistant_answer',
+      inScope: true,
+      mode: options.mode,
+      reply: unsupportedVideo.message,
+      telemetry: {
+        totalMs: Math.round(performance.now() - totalStart),
+        model: 'input-guard',
+        toolCallsCount: 0,
+      },
+    });
+    return;
+  }
+
   // Fast Scope Pre-Check (<10 ms)
   const componentRefs = opened.parsed.symbols.filter((s) => !s.isPower).map((s) => s.ref);
   if (isObviousOffTopicPrompt(options.prompt, componentRefs)) {
@@ -338,6 +367,17 @@ export async function runAssistantPipeline(options: RunAssistantOptions): Promis
     ? `\n\nUSER SCHEMATIC STYLE & GROUPING RULES (honor whenever electrically safe):\n${options.customRules.trim().slice(0, 2000)}`
     : '';
   const attachments = options.image ? [options.image] : undefined;
+  const ytRef = extractYouTubeVideoRef(options.prompt);
+  const videoUrls = ytRef
+    ? [
+        {
+          uri: ytRef.canonicalUrl,
+          startOffsetSec: ytRef.startOffsetSec,
+          endOffsetSec: ytRef.endOffsetSec,
+          fps: 0.5,
+        },
+      ]
+    : undefined;
   const requestedModel = options.model?.trim() || options.transport.defaultModel;
 
   let result: EditExecutionResult;
@@ -413,6 +453,7 @@ export async function runAssistantPipeline(options: RunAssistantOptions): Promis
       projectStatusAndNotesBlock,
       customRulesBlock,
       attachments,
+      videoUrls,
       toolExecutor,
       maxRepairs,
       planStart,
@@ -429,6 +470,7 @@ export async function runAssistantPipeline(options: RunAssistantOptions): Promis
       projectStatusAndNotesBlock,
       customRulesBlock,
       attachments,
+      videoUrls,
       toolExecutor,
       requestedModel,
       maxRepairs,

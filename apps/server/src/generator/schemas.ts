@@ -170,3 +170,66 @@ export const CIRCUIT_BLUEPRINT_GEMINI_SCHEMA: Schema = {
   },
   required: ['projectName', 'title', 'summary', 'parts', 'connections'],
 };
+
+export const VideoCircuitExtractionSchema = z.object({
+  videoTitleOrTopic: z.string().min(1),
+  circuitSummary: z.string().min(1),
+  powerRails: z.array(z.string()).default([]),
+  components: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        valueOrPartNumber: z.string().default(''),
+        quantity: z.number().int().min(1).default(1),
+        role: z.string().default(''),
+      }),
+    )
+    .default([]),
+  connections: z.array(z.string()).default([]),
+  safetyWarnings: z.array(z.string()).default([]),
+});
+
+export type VideoCircuitExtraction = z.infer<typeof VideoCircuitExtractionSchema>;
+
+export const VIDEO_CIRCUIT_EXTRACTION_GEMINI_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    videoTitleOrTopic: {
+      type: Type.STRING,
+      description: 'Short title or topic of the electronics circuit shown in the YouTube video',
+    },
+    circuitSummary: {
+      type: Type.STRING,
+      description: 'Clear 2-4 sentence technical description of the complete circuit shown or explained in the video',
+    },
+    powerRails: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: 'Voltage rails mentioned or shown (e.g. "+5V", "+3V3", "+12V", "GND")',
+    },
+    components: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          name: { type: Type.STRING, description: 'Component type or board name (e.g. "ESP32", "Resistor", "N-MOSFET", "BME280")' },
+          valueOrPartNumber: { type: Type.STRING, description: 'Exact value or part number seen/mentioned (e.g. "10k", "330 ohm", "IRLZ44N", "NE555")' },
+          quantity: { type: Type.INTEGER, description: 'Count of this component' },
+          role: { type: Type.STRING, description: 'Role in the circuit' },
+        },
+        required: ['name', 'valueOrPartNumber', 'quantity', 'role'],
+      },
+    },
+    connections: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: 'Exact pin-to-pin or block-to-block wiring connections visible or narrated in the video',
+    },
+    safetyWarnings: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: 'Any voltage hazards, missing current-limiting resistors, or safety notes noticed',
+    },
+  },
+  required: ['videoTitleOrTopic', 'circuitSummary', 'powerRails', 'components', 'connections'],
+};

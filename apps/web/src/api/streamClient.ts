@@ -10,6 +10,7 @@ import type {
 
 export type GenerationStageName =
   | 'Safety'
+  | 'Video Analysis'
   | 'System Architecture'
   | 'Symbol Lookup & Synthesis'
   | 'Schematic Compilation'
@@ -63,6 +64,7 @@ export interface GenerationResultPayload {
 
 export type GenerationStreamEvent =
   | { type: 'run_started'; runId: string; kind: 'generate'; prompt: string }
+  | { type: 'heartbeat'; runId: string; elapsedMs: number }
   | { type: 'stage_start'; stage: GenerationStageName; detail: string }
   | { type: 'stage_complete'; stage: GenerationStageName; durationMs: number; detail: string }
   | {
@@ -96,6 +98,7 @@ export type GenerationStreamEvent =
 
 export type AssistantStreamEvent =
   | { type: 'run_started'; runId: string; kind: 'assistant'; prompt: string; schPath?: string }
+  | { type: 'heartbeat'; runId: string; elapsedMs: number }
   | { type: 'stage_start'; stage: string; detail: string }
   | { type: 'stage_complete'; stage: string; durationMs: number; detail: string }
   | {

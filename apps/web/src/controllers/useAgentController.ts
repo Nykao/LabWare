@@ -40,6 +40,7 @@ import type {
   PendingArchitecturePlan,
   PendingReviewProposal,
   RetryableAiAction,
+  TerminalTraceEntry,
   VoiceSettings,
 } from '../types/ide';
 
@@ -64,6 +65,12 @@ export function useAgentController(params: {
   setBottomOpen: Dispatch<SetStateAction<boolean>>;
   setBottomTab: Dispatch<SetStateAction<BottomPanelTab>>;
   appendLog: (level: OutputLogEntry['level'], source: string, message: string) => void;
+  appendTerminalTrace: (
+    kind: TerminalTraceEntry['kind'],
+    title: string,
+    detail?: string,
+    meta?: string,
+  ) => void;
   refreshProjects: () => Promise<void>;
   upsertTabFromPayload: (
     payload: OpenProjectPayload,
@@ -96,6 +103,7 @@ export function useAgentController(params: {
     setBottomOpen,
     setBottomTab,
     appendLog,
+    appendTerminalTrace,
     refreshProjects,
     upsertTabFromPayload,
     openSchematic,
@@ -299,10 +307,17 @@ export function useAgentController(params: {
         schPath: '',
         prompt,
         startedAtMs: Date.now(),
+        lastHeartbeatAtMs: Date.now(),
         stages: [],
         repairs: [],
       });
       appendLog('info', 'gemini', `Starting live schematic generation: "${prompt}"`);
+      appendTerminalTrace(
+        'prompt',
+        `PROMPT · Generate Schematic`,
+        prompt,
+        `${selectedModel || 'default'} (${selectedEffort})`,
+      );
 
       const collectedSteps: string[] = [];
       const controller = new AbortController();
@@ -326,12 +341,17 @@ export function useAgentController(params: {
           (ev) => {
             if (ev.type === 'run_started') {
               activeRunIdRef.current = ev.runId;
-              setActiveAiRun((prev) => (prev ? { ...prev, runId: ev.runId } : null));
+              setActiveAiRun((prev) =>
+                prev ? { ...prev, runId: ev.runId, lastHeartbeatAtMs: Date.now() } : null,
+              );
+            } else if (ev.type === 'heartbeat') {
+              setActiveAiRun((prev) => (prev ? { ...prev, lastHeartbeatAtMs: Date.now() } : null));
             } else if (ev.type === 'stage_start') {
               setActiveAiRun((prev) =>
                 prev
                   ? {
                       ...prev,
+                      lastHeartbeatAtMs: Date.now(),
                       stages: [
                         ...prev.stages,
                         { stage: ev.stage, status: 'running', detail: ev.detail },
@@ -340,6 +360,7 @@ export function useAgentController(params: {
                   : null,
               );
               appendLog('info', 'gemini', `[${ev.stage}] ${ev.detail}`);
+              appendTerminalTrace('stage_start', ev.stage, ev.detail);
             } else if (ev.type === 'stage_complete') {
               collectedSteps.push(`${ev.stage} (${ev.durationMs}ms): ${ev.detail}`);
               setActiveAiRun((prev) => {
@@ -361,9 +382,15 @@ export function useAgentController(params: {
                     durationMs: ev.durationMs,
                   });
                 }
-                return { ...prev, stages: nextStages };
+                return { ...prev, lastHeartbeatAtMs: Date.now(), stages: nextStages };
               });
               appendLog('ok', 'gemini', `[${ev.stage}] ${ev.detail} (${ev.durationMs}ms)`);
+              appendTerminalTrace(
+                'stage_done',
+                ev.stage,
+                ev.detail,
+                `${(ev.durationMs / 1000).toFixed(1)}s`,
+              );
             } else if (ev.type === 'architecture_proposal') {
               setPendingArchitecture({
                 planId: ev.planId,
@@ -413,9 +440,19 @@ export function useAgentController(params: {
                 'repair',
                 `Repair attempt ${ev.attempt}/${ev.maxAttempts} (${ev.errorCount} errors): ${ev.summary}`,
               );
+              appendTerminalTrace(
+                'repair',
+                `Repair ${ev.attempt}/${ev.maxAttempts} (${ev.errorCount} err)`,
+                ev.summary,
+              );
             } else if (ev.type === 'safety_declined') {
               setPendingArchitecture(null);
               appendLog('err', 'safety', `Declined: ${ev.reason}`);
+              appendTerminalTrace(
+                'error',
+                `Safety Guard Declined (${ev.detectedHazard})`,
+                `${ev.reason}\nSafe alternative: ${ev.safeAlternative}`,
+              );
               setActivity((prev) => [
                 ...prev,
                 {
@@ -446,6 +483,12 @@ export function useAgentController(params: {
                 ev.validation.errorCount === 0 ? 'ok' : 'err',
                 'gemini',
                 `Generated ${ev.project.name}.kicad_sch in ${(ev.telemetry.totalMs / 1000).toFixed(1)}s — ${ev.validation.errorCount} errors, ${ev.validation.warningCount} warnings (${ev.telemetry.repairAttempts} repairs)`,
+              );
+              appendTerminalTrace(
+                'answer',
+                `Generated ${ev.project.name}.kicad_sch — ${ev.blueprint.title}`,
+                `${ev.blueprint.summary || `Built ${ev.blueprint.parts.length} parts.`}\nParts (${ev.blueprint.parts.length}): ${ev.blueprint.parts.map((p) => `${p.ref} ${p.value}`).join(', ')}\nERC & Safety: ${ev.validation.errorCount} errors, ${ev.validation.warningCount} warnings`,
+                `${ev.telemetry.model}${ev.telemetry.fallbackUsed ? ' (fallback)' : ''} · ${(ev.telemetry.totalMs / 1000).toFixed(1)}s`,
               );
               setActivity((prev) => [
                 ...prev,
@@ -486,6 +529,7 @@ export function useAgentController(params: {
               setError(ev.message);
               setLastFailedAction(retryAction);
               appendLog('err', 'gemini', ev.message);
+              appendTerminalTrace('error', 'Generation Failed', ev.message);
               setActivity((prev) => [
                 ...prev,
                 {
@@ -507,11 +551,13 @@ export function useAgentController(params: {
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           appendLog('info', 'gemini', 'Generation cancelled by user.');
+          appendTerminalTrace('info', 'Generation cancelled by user');
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           setError(msg);
           setLastFailedAction(retryAction);
           appendLog('err', 'gemini', msg);
+          appendTerminalTrace('error', 'Generation Interrupted', msg);
           setActivity((prev) => [
             ...prev,
             {
@@ -537,6 +583,7 @@ export function useAgentController(params: {
       activeRunIdRef,
       agentMode,
       appendLog,
+      appendTerminalTrace,
       customRules,
       refreshProjects,
       selectedEffort,
@@ -581,10 +628,17 @@ export function useAgentController(params: {
         mode: effectiveMode,
         prompt,
         startedAtMs: Date.now(),
+        lastHeartbeatAtMs: Date.now(),
         stages: [],
         repairs: [],
       });
       appendLog('info', 'assistant', `[${effectiveMode.toUpperCase()}] ${target.name}: "${prompt}"`);
+      appendTerminalTrace(
+        'prompt',
+        `PROMPT · ${effectiveMode.toUpperCase()} (${target.name}.kicad_sch)`,
+        prompt,
+        `${selectedModel || 'default'} (${selectedEffort})`,
+      );
 
       const collectedSteps: string[] = [];
       const controller = new AbortController();
@@ -605,12 +659,17 @@ export function useAgentController(params: {
           (ev) => {
             if (ev.type === 'run_started') {
               activeRunIdRef.current = ev.runId;
-              setActiveAiRun((prev) => (prev ? { ...prev, runId: ev.runId } : null));
+              setActiveAiRun((prev) =>
+                prev ? { ...prev, runId: ev.runId, lastHeartbeatAtMs: Date.now() } : null,
+              );
+            } else if (ev.type === 'heartbeat') {
+              setActiveAiRun((prev) => (prev ? { ...prev, lastHeartbeatAtMs: Date.now() } : null));
             } else if (ev.type === 'stage_start') {
               setActiveAiRun((prev) =>
                 prev
                   ? {
                       ...prev,
+                      lastHeartbeatAtMs: Date.now(),
                       stages: [
                         ...prev.stages,
                         { stage: ev.stage, status: 'running', detail: ev.detail },
@@ -619,6 +678,7 @@ export function useAgentController(params: {
                   : null,
               );
               appendLog('info', 'assistant', `[${ev.stage}] ${ev.detail}`);
+              appendTerminalTrace('stage_start', ev.stage, ev.detail);
             } else if (ev.type === 'stage_complete') {
               collectedSteps.push(`${ev.stage} (${ev.durationMs}ms): ${ev.detail}`);
               setActiveAiRun((prev) => {
@@ -640,9 +700,15 @@ export function useAgentController(params: {
                     durationMs: ev.durationMs,
                   });
                 }
-                return { ...prev, stages: nextStages };
+                return { ...prev, lastHeartbeatAtMs: Date.now(), stages: nextStages };
               });
               appendLog('ok', 'assistant', `[${ev.stage}] ${ev.detail} (${ev.durationMs}ms)`);
+              appendTerminalTrace(
+                'stage_done',
+                ev.stage,
+                ev.detail,
+                `${(ev.durationMs / 1000).toFixed(1)}s`,
+              );
             } else if (ev.type === 'repair_attempt') {
               collectedSteps.push(
                 `Repair ${ev.attempt}/${ev.maxAttempts} (${ev.errorCount} err): ${ev.summary}`,
@@ -668,8 +734,18 @@ export function useAgentController(params: {
                 'repair',
                 `Assistant repair ${ev.attempt}/${ev.maxAttempts}: ${ev.summary}`,
               );
+              appendTerminalTrace(
+                'repair',
+                `Assistant Repair ${ev.attempt}/${ev.maxAttempts} (${ev.errorCount} err)`,
+                ev.summary,
+              );
             } else if (ev.type === 'safety_declined') {
               appendLog('err', 'safety', `Declined: ${ev.reason}`);
+              appendTerminalTrace(
+                'error',
+                `Safety Guard Declined (${ev.detectedHazard})`,
+                `${ev.reason}\nSafe alternative: ${ev.safeAlternative}`,
+              );
               setActivity((prev) => [
                 ...prev,
                 {
@@ -696,6 +772,12 @@ export function useAgentController(params: {
                 ev.inScope
                   ? `Answered in ${(ev.telemetry.totalMs / 1000).toFixed(1)}s (${ev.telemetry.model})`
                   : 'Declined off-topic request (strict open-schematic scope)',
+              );
+              appendTerminalTrace(
+                'answer',
+                ev.inScope ? `ANSWER (${target.name}.kicad_sch)` : `Out of Scope (${target.name}.kicad_sch)`,
+                ev.reply,
+                `${ev.telemetry.model}${ev.telemetry.fallbackUsed ? ' (fallback)' : ''} · ${(ev.telemetry.totalMs / 1000).toFixed(1)}s`,
               );
               setActivity((prev) => [
                 ...prev,
@@ -762,6 +844,12 @@ export function useAgentController(params: {
                 'assistant',
                 `Applied: ${ev.summary} (ERC ${ev.beforeErrorCount} -> ${ev.afterErrorCount} err · snap ${ev.snapshot.id})`,
               );
+              appendTerminalTrace(
+                'answer',
+                `APPLIED · ${ev.summary}`,
+                `${ev.reply}\nChanges: ${ev.changes.join(' · ')}\nERC: ${ev.beforeErrorCount} -> ${ev.afterErrorCount} errors (snapshot ${ev.snapshot.id})`,
+                `${ev.telemetry.model}${ev.telemetry.fallbackUsed ? ' (fallback)' : ''} · ${(ev.telemetry.totalMs / 1000).toFixed(1)}s`,
+              );
               setActivity((prev) => [
                 ...prev,
                 {
@@ -795,6 +883,7 @@ export function useAgentController(params: {
               setError(ev.message);
               setLastFailedAction(retryAction);
               appendLog('err', 'guard', `[${ev.code}] ${ev.message}`);
+              appendTerminalTrace('error', `Guard Blocked (${ev.code})`, ev.message);
               setActivity((prev) => [
                 ...prev,
                 {
@@ -816,6 +905,7 @@ export function useAgentController(params: {
               setError(ev.message);
               setLastFailedAction(retryAction);
               appendLog('err', 'assistant', ev.message);
+              appendTerminalTrace('error', 'Assistant Error', ev.message);
               setActivity((prev) => [
                 ...prev,
                 {
@@ -837,11 +927,13 @@ export function useAgentController(params: {
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           appendLog('info', 'assistant', 'Assistant request cancelled by user.');
+          appendTerminalTrace('info', 'Assistant request cancelled by user');
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           setError(msg);
           setLastFailedAction(retryAction);
           appendLog('err', 'assistant', msg);
+          appendTerminalTrace('error', 'Assistant Interrupted', msg);
           setActivity((prev) => [
             ...prev,
             {
@@ -868,6 +960,7 @@ export function useAgentController(params: {
       activeTab,
       agentMode,
       appendLog,
+      appendTerminalTrace,
       customRules,
       refreshProjects,
       selectedEffort,

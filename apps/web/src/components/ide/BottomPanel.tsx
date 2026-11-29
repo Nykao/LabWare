@@ -26,6 +26,7 @@ import type {
   OpenSchematicTab,
   OutputLogEntry,
   TerminalEntry,
+  TerminalTraceEntry,
 } from '../../types/ide';
 
 interface BottomPanelProps {
@@ -33,9 +34,11 @@ interface BottomPanelProps {
   activeSchematic: OpenSchematicTab | null;
   workspaceDir: string;
   logs: OutputLogEntry[];
+  terminalTrace: TerminalTraceEntry[];
   busy: boolean;
   onSelectPanelTab: (tab: BottomPanelTab) => void;
   onClearLogs: () => void;
+  onClearTerminalTrace: () => void;
   onCopyDebugReport: () => Promise<boolean>;
   onDebugWithAi: () => void;
   onDownloadBomCsv: () => void;
@@ -50,9 +53,11 @@ export function BottomPanel({
   activeSchematic,
   workspaceDir,
   logs,
+  terminalTrace,
   busy,
   onSelectPanelTab,
   onClearLogs,
+  onClearTerminalTrace,
   onCopyDebugReport,
   onDebugWithAi,
   onDownloadBomCsv,
@@ -70,10 +75,16 @@ export function BottomPanel({
   // Interactive Safe Workspace Terminal state (notes.md #8)
   const [termInput, setTermInput] = useState('');
   const [termRunning, setTermRunning] = useState(false);
-  const [termHistory, setTermHistory] = useState<TerminalEntry[]>([]);
+  const [termHistory, setTermHistory] = useState<Array<TerminalEntry & { createdAtMs: number }>>([]);
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [cmdCursor, setCmdCursor] = useState<number>(-1);
   const termBottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (activePanelTab === 'terminal') {
+      requestAnimationFrame(() => termBottomRef.current?.scrollIntoView({ behavior: 'smooth' }));
+    }
+  }, [activePanelTab, terminalTrace.length, termHistory.length]);
 
   const runTerminalCommand = async (rawCommand: string) => {
     const command = rawCommand.trim();
@@ -103,6 +114,7 @@ export function BottomPanel({
         ...prev.slice(-39),
         {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          createdAtMs: Date.now(),
           command,
           cwd: data.cwd ?? workspaceDir,
           exitCode: data.exitCode ?? (res.ok ? 0 : 1),
@@ -118,6 +130,7 @@ export function BottomPanel({
         ...prev.slice(-39),
         {
           id: `${Date.now()}-err`,
+          createdAtMs: Date.now(),
           command,
           cwd: workspaceDir,
           exitCode: 1,
@@ -262,19 +275,24 @@ export function BottomPanel({
           >
             <Terminal size={13} aria-hidden="true" />
             <span>Terminal</span>
-            {termHistory.length > 0 && (
-              <span className="badge badge-muted">{termHistory.length}</span>
+            {termHistory.length + terminalTrace.length > 0 && (
+              <span className="badge badge-muted">
+                {termHistory.length + terminalTrace.length}
+              </span>
             )}
           </button>
         </div>
 
         <div className="btn-row">
-          {activePanelTab === 'terminal' && termHistory.length > 0 && (
+          {activePanelTab === 'terminal' && termHistory.length + terminalTrace.length > 0 && (
             <button
               type="button"
               className="btn btn-icon"
-              title="Clear terminal output"
-              onClick={() => setTermHistory([])}
+              title="Clear terminal output & AI trace"
+              onClick={() => {
+                setTermHistory([]);
+                onClearTerminalTrace();
+              }}
             >
               <Trash2 size={13} aria-hidden="true" />
             </button>
@@ -691,33 +709,108 @@ export function BottomPanel({
             </div>
 
             <div className="terminal-output mono">
-              {termHistory.length === 0 ? (
+              {termHistory.length === 0 && terminalTrace.length === 0 ? (
                 <div className="muted" style={{ fontSize: '0.72rem' }}>
-                  Safe Workspace Terminal ({activeSchematic?.projectDir || workspaceDir || 'workspace'}).
-                  Run <code>kicad-cli --version</code>, <code>ls -la</code>, <code>pwd</code>, or{' '}
+                  LabWare Activity &amp; Safe Workspace Terminal (
+                  {activeSchematic?.projectDir || workspaceDir || 'workspace'}). AI prompts,
+                  completed steps, and answers stream here automatically — or run{' '}
+                  <code>kicad-cli --version</code>, <code>ls -la</code>, <code>pwd</code>, or{' '}
                   <code>help</code>.
                 </div>
               ) : (
-                termHistory.map((entry) => (
-                  <div key={entry.id} style={{ marginBottom: 8 }}>
-                    <div className="row-between" style={{ fontSize: '0.71rem' }}>
-                      <span>
-                        <span className="log-info">$</span> <strong>{entry.command}</strong>
-                      </span>
-                      <span className={entry.exitCode === 0 ? 'log-ok' : 'log-err'}>
-                        exit {entry.exitCode} · {entry.durationMs}ms
-                      </span>
-                    </div>
-                    {entry.stdout && (
-                      <pre className="terminal-pre">{entry.stdout}</pre>
-                    )}
-                    {entry.stderr && (
-                      <pre className="terminal-pre" style={{ color: 'var(--err)' }}>
-                        {entry.stderr}
-                      </pre>
-                    )}
-                  </div>
-                ))
+                [
+                  ...terminalTrace.map((t) => ({ itemKind: 'trace' as const, ts: t.createdAtMs, trace: t })),
+                  ...termHistory.map((c) => ({ itemKind: 'cmd' as const, ts: c.createdAtMs, cmd: c })),
+                ]
+                  .sort((a, b) => a.ts - b.ts)
+                  .map((item) => {
+                    if (item.itemKind === 'cmd') {
+                      const entry = item.cmd;
+                      return (
+                        <div key={entry.id} style={{ marginBottom: 8 }}>
+                          <div className="row-between" style={{ fontSize: '0.71rem' }}>
+                            <span>
+                              <span className="muted">[{entry.timestamp}]</span>{' '}
+                              <span className="log-info">$</span> <strong>{entry.command}</strong>
+                            </span>
+                            <span className={entry.exitCode === 0 ? 'log-ok' : 'log-err'}>
+                              exit {entry.exitCode} · {entry.durationMs}ms
+                            </span>
+                          </div>
+                          {entry.stdout && <pre className="terminal-pre">{entry.stdout}</pre>}
+                          {entry.stderr && (
+                            <pre className="terminal-pre" style={{ color: 'var(--err)' }}>
+                              {entry.stderr}
+                            </pre>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    const tr = item.trace;
+                    const prefixMap: Record<
+                      TerminalTraceEntry['kind'],
+                      { symbol: string; cls: string; border?: string }
+                    > = {
+                      prompt: { symbol: '▶', cls: 'log-info', border: 'var(--accent)' },
+                      stage_start: { symbol: '…', cls: 'muted' },
+                      stage_done: { symbol: '✓', cls: 'log-ok' },
+                      repair: { symbol: '↻', cls: 'badge-warn' },
+                      answer: { symbol: '★', cls: 'log-ok', border: 'var(--ok)' },
+                      error: { symbol: '✗', cls: 'log-err', border: 'var(--err)' },
+                      info: { symbol: '•', cls: 'muted' },
+                    };
+                    const styleMeta = prefixMap[tr.kind];
+                    const isBlock = tr.kind === 'prompt' || tr.kind === 'answer' || tr.kind === 'error';
+
+                    return (
+                      <div
+                        key={tr.id}
+                        style={{
+                          marginBottom: isBlock ? 9 : 4,
+                          padding: isBlock ? '6px 8px' : '1px 0',
+                          borderLeft: styleMeta.border ? `2px solid ${styleMeta.border}` : undefined,
+                          background: isBlock ? 'var(--bg-surface)' : undefined,
+                          borderRadius: isBlock ? 'var(--radius-xs)' : undefined,
+                        }}
+                      >
+                        <div className="row-between" style={{ fontSize: '0.71rem', gap: 8 }}>
+                          <span>
+                            <span className="muted">[{tr.timestamp}]</span>{' '}
+                            <span className={styleMeta.cls} style={{ fontWeight: 700 }}>
+                              {styleMeta.symbol}
+                            </span>{' '}
+                            <strong style={{ color: tr.kind === 'error' ? 'var(--err)' : undefined }}>
+                              {tr.title}
+                            </strong>
+                          </span>
+                          {tr.meta && (
+                            <span className="muted" style={{ fontSize: '0.67rem', flexShrink: 0 }}>
+                              {tr.meta}
+                            </span>
+                          )}
+                        </div>
+                        {tr.detail && (
+                          <pre
+                            className="terminal-pre"
+                            style={{
+                              marginTop: 3,
+                              whiteSpace: 'pre-wrap',
+                              wordBreak: 'break-word',
+                              color:
+                                tr.kind === 'error'
+                                  ? 'var(--err)'
+                                  : tr.kind === 'stage_start'
+                                    ? 'var(--text-muted)'
+                                    : 'var(--text-primary)',
+                            }}
+                          >
+                            {tr.detail}
+                          </pre>
+                        )}
+                      </div>
+                    );
+                  })
               )}
               <div ref={termBottomRef} />
             </div>

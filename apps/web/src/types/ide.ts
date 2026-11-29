@@ -170,6 +170,16 @@ export interface OutputLogEntry {
   message: string;
 }
 
+export interface TerminalTraceEntry {
+  id: string;
+  createdAtMs: number;
+  timestamp: string;
+  kind: 'prompt' | 'stage_start' | 'stage_done' | 'repair' | 'answer' | 'error' | 'info';
+  title: string;
+  detail?: string;
+  meta?: string;
+}
+
 export interface LiveAiStage {
   stage: string;
   status: 'running' | 'done';
@@ -185,6 +195,7 @@ export interface ActiveAiRun {
   mode?: AgentMode;
   prompt: string;
   startedAtMs: number;
+  lastHeartbeatAtMs?: number;
   stages: LiveAiStage[];
   repairs: Array<{ attempt: number; maxAttempts: number; errorCount: number; summary: string }>;
 }

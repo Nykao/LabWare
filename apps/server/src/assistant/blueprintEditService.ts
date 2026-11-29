@@ -7,7 +7,7 @@ import {
   type ParsedKicadNetlist,
   type UnifiedValidationReport,
 } from '@labware/core';
-import type { InlineImageAttachment } from '../gemini/client.js';
+import type { InlineImageAttachment, VideoUrlAttachment } from '../gemini/client.js';
 import type { createSymbolToolExecutor } from '../generator/symbolTools.js';
 import { validateStagedSchematic } from './deltaOpConverter.js';
 import type { AssistantEvent, RunAssistantOptions } from './orchestrator.js';
@@ -49,6 +49,7 @@ export async function runBlueprintEditPath(params: {
   projectStatusAndNotesBlock: string;
   customRulesBlock: string;
   attachments?: InlineImageAttachment[];
+  videoUrls?: VideoUrlAttachment[];
   toolExecutor: ReturnType<typeof createSymbolToolExecutor>;
   maxRepairs: number;
   planStart: number;
@@ -65,6 +66,7 @@ export async function runBlueprintEditPath(params: {
     projectStatusAndNotesBlock,
     customRulesBlock,
     attachments,
+    videoUrls,
     toolExecutor,
     maxRepairs,
     planStart,
@@ -102,6 +104,7 @@ Update the CircuitBlueprint JSON cleanly (including any needed level shifters, r
         modelOverride: options.model,
         effort: options.effort,
         attachments,
+        videoUrls,
         toolExecutor,
         signal: options.signal,
         deadlineMs: options.deadlineMs,
@@ -115,6 +118,7 @@ Update the CircuitBlueprint JSON cleanly (including any needed level shifters, r
         modelOverride: options.model,
         effort: options.effort,
         attachments,
+        videoUrls,
         signal: options.signal,
         deadlineMs: options.deadlineMs,
       });

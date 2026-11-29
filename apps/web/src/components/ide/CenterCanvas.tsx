@@ -39,6 +39,7 @@ import type {
 } from '../../types/ide';
 import { BoardPlacementView } from './BoardPlacementView';
 import { BreadboardGuideView } from './BreadboardGuideView';
+import { LongRunStatusNotice } from './LongRunStatusNotice';
 
 const EXAMPLE_PROMPTS = [
   'Voltage divider from 12V to 3.3V for an ADC input with a 100nF filter capacitor',
@@ -68,6 +69,7 @@ interface CenterCanvasProps {
   onRetryAction: (action: RetryableAiAction) => void;
   onCopyDebugReport: () => Promise<boolean>;
   onDebugWithAi: (errorMessage?: string, failedPrompt?: string) => void;
+  onOpenTerminal?: () => void;
   onCancelAiRun: () => void;
   onClearError: () => void;
   onDiffViewModeChange: (mode: 'before' | 'after') => void;
@@ -109,6 +111,7 @@ export function CenterCanvas({
   onRetryAction,
   onCopyDebugReport,
   onDebugWithAi,
+  onOpenTerminal,
   onCancelAiRun,
   onClearError,
   onDiffViewModeChange,
@@ -606,9 +609,6 @@ export function CenterCanvas({
               <div className="muted" style={{ fontSize: '0.76rem' }}>
                 <strong>Prompt:</strong> {activeAiRun.prompt}
               </div>
-              <div className="ai-progress-track" aria-label="AI schematic generation progress">
-                <div className="ai-progress-bar" />
-              </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
                 {activeAiRun.stages.length === 0 ? (
@@ -676,6 +676,12 @@ export function CenterCanvas({
                   </div>
                 ))}
               </div>
+              <LongRunStatusNotice
+                run={activeAiRun}
+                elapsedSec={elapsedSec}
+                onOpenTerminal={onOpenTerminal}
+                onCancelAiRun={onCancelAiRun}
+              />
             </div>
 
             <div className="muted" style={{ fontSize: '0.72rem' }}>
@@ -1003,9 +1009,6 @@ export function CenterCanvas({
                     </span>
                     <span className="badge badge-info mono">{elapsedSec.toFixed(1)}s</span>
                   </div>
-                  <div className="ai-progress-track">
-                    <div className="ai-progress-bar" />
-                  </div>
                   {activeAiRun.stages.map((st, idx) => (
                     <div key={idx} className="mono" style={{ fontSize: '0.71rem' }}>
                       {st.status === 'done' ? '✓' : '…'} {st.stage}
@@ -1017,6 +1020,12 @@ export function CenterCanvas({
                       ↻ Repair {rp.attempt}/{rp.maxAttempts} ({rp.errorCount} err): {rp.summary}
                     </div>
                   ))}
+                  <LongRunStatusNotice
+                    run={activeAiRun}
+                    elapsedSec={elapsedSec}
+                    onOpenTerminal={onOpenTerminal}
+                    onCancelAiRun={onCancelAiRun}
+                  />
                 </div>
               )}
             </div>

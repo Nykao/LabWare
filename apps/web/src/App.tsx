@@ -74,6 +74,7 @@ export function App() {
     setBottomOpen,
     setBottomTab,
     appendLog: debug.appendLog,
+    appendTerminalTrace: debug.appendTerminalTrace,
     refreshProjects: workspace.refreshProjects,
     upsertTabFromPayload: workspace.upsertTabFromPayload,
     openSchematic: workspace.openSchematic,
@@ -218,6 +219,10 @@ export function App() {
             onDebugWithAi={(errMsg, failedPrompt) =>
               void debug.handleDebugWithAi(activeSchPath, errMsg, failedPrompt)
             }
+            onOpenTerminal={() => {
+              setBottomTab('terminal');
+              setBottomOpen(true);
+            }}
             onCancelAiRun={agent.handleCancelAiRun}
             onClearError={() => setError(null)}
             onDiffViewModeChange={agent.setDiffViewMode}
@@ -255,9 +260,11 @@ export function App() {
               activeSchematic={workspace.activeTab}
               workspaceDir={workspace.workspaceDir}
               logs={debug.logs}
+              terminalTrace={debug.terminalTrace}
               busy={busy}
               onSelectPanelTab={setBottomTab}
               onClearLogs={debug.clearLogs}
+              onClearTerminalTrace={debug.clearTerminalTrace}
               onCopyDebugReport={() => debug.handleCopyDebugReport(activeSchPath)}
               onDebugWithAi={() => void debug.handleDebugWithAi(activeSchPath)}
               onDownloadBomCsv={workspace.handleDownloadBomCsv}
@@ -303,6 +310,10 @@ export function App() {
             onDiscardProposal={(prop) => void agent.handleDiscardProposal(prop)}
             onReloadAndRerunProposal={(prop) => void agent.handleReloadAndRerunProposal(prop)}
             onOpenNewProjectPrompt={() => workspace.setActivePath(null)}
+            onOpenTerminal={() => {
+              setBottomTab('terminal');
+              setBottomOpen(true);
+            }}
             onCancelAiRun={agent.handleCancelAiRun}
             onRestoreSnapshot={(snapId) => void workspace.handleRestoreSnapshot(snapId)}
             onClearError={() => setError(null)}

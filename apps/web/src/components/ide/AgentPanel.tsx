@@ -36,6 +36,7 @@ import type {
   PendingReviewProposal,
   RetryableAiAction,
 } from '../../types/ide';
+import { LongRunStatusNotice } from './LongRunStatusNotice';
 
 interface AgentPanelProps {
   mode: AgentMode;
@@ -66,6 +67,7 @@ interface AgentPanelProps {
   onDiscardProposal: (proposal: PendingReviewProposal) => void;
   onReloadAndRerunProposal: (proposal: PendingReviewProposal) => void;
   onOpenNewProjectPrompt: () => void;
+  onOpenTerminal?: () => void;
   onCancelAiRun: () => void;
   onRestoreSnapshot: (snapshotId: string) => void;
   onClearError: () => void;
@@ -105,6 +107,7 @@ export function AgentPanel({
   onDiscardProposal,
   onReloadAndRerunProposal,
   onOpenNewProjectPrompt,
+  onOpenTerminal,
   onCancelAiRun,
   onRestoreSnapshot,
   onClearError,
@@ -721,9 +724,11 @@ export function AgentPanel({
               <span className="badge badge-info mono">{elapsedSec.toFixed(1)}s</span>
             </div>
             <div className="step-card-body">
-              <div className="ai-progress-track" aria-label="AI working">
-                <div className="ai-progress-bar" />
-              </div>
+              {visibleActiveRun.stages.length === 0 && (
+                <div className="mono muted" style={{ fontSize: '0.7rem' }}>
+                  … Sending request to server…
+                </div>
+              )}
               {visibleActiveRun.stages.map((st, idx) => (
                 <div key={idx} className="mono" style={{ fontSize: '0.7rem' }}>
                   {st.status === 'done' ? '✓' : '…'} <strong>{st.stage}</strong>
@@ -740,6 +745,12 @@ export function AgentPanel({
                   ↻ Repair {rp.attempt}/{rp.maxAttempts} ({rp.errorCount} err): {rp.summary}
                 </div>
               ))}
+              <LongRunStatusNotice
+                run={visibleActiveRun}
+                elapsedSec={elapsedSec}
+                onOpenTerminal={onOpenTerminal}
+                onCancelAiRun={onCancelAiRun}
+              />
             </div>
           </div>
         )}

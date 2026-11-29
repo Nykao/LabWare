@@ -7,6 +7,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  detectUnsupportedVideoUrlPrompt,
+  extractYouTubeVideoRef,
+} from '../src/generator/inputIngestion.js';
 import { AnalysisCacheService } from '../src/services/analysisCacheService.js';
 
 describe('M1 · Shared Contracts & Revision AnalysisCacheService', () => {
@@ -75,5 +79,31 @@ describe('M1 · Shared Contracts & Revision AnalysisCacheService', () => {
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('extracts YouTube URL + timestamp window for native Gemini video analysis and blocks unsupported video hosts', () => {
+    const yt = extractYouTubeVideoRef(
+      'create the schematic from this video : https://www.youtube.com/watch?v=WqNaSK-hwL8&t=84s',
+    );
+    expect(yt).not.toBeNull();
+    expect(yt?.canonicalUrl).toBe('https://www.youtube.com/watch?v=WqNaSK-hwL8');
+    expect(yt?.videoId).toBe('WqNaSK-hwL8');
+    expect(yt?.timestampSec).toBe(84);
+    expect(yt?.startOffsetSec).toBe(64);
+    expect(yt?.endOffsetSec).toBe(204);
+
+    // YouTube is natively supported -> NOT blocked
+    expect(
+      detectUnsupportedVideoUrlPrompt(
+        'create the schematic from this video : https://www.youtube.com/watch?v=WqNaSK-hwL8&t=84s',
+      ),
+    ).toBeNull();
+
+    // Unsupported non-YouTube video hosts still fail fast with actionable guidance
+    const blockedVimeo = detectUnsupportedVideoUrlPrompt(
+      'create the schematic from this video https://vimeo.com/123456789',
+    );
+    expect(blockedVimeo).not.toBeNull();
+    expect(blockedVimeo?.message).toContain('Attach a screenshot');
   });
 });

@@ -5,7 +5,7 @@ import {
   type SchematicOperation,
   type UnifiedValidationReport,
 } from '@labware/core';
-import type { AiEffortLevel, InlineImageAttachment } from '../gemini/client.js';
+import type { AiEffortLevel, InlineImageAttachment, VideoUrlAttachment } from '../gemini/client.js';
 import type { createSymbolToolExecutor } from '../generator/symbolTools.js';
 import type { EditExecutionResult } from './blueprintEditService.js';
 import { convertDeltaOpsToEngineOps, validateStagedSchematic } from './deltaOpConverter.js';
@@ -32,6 +32,7 @@ export async function runDeltaOrAskPath(params: {
   projectStatusAndNotesBlock: string;
   customRulesBlock: string;
   attachments?: InlineImageAttachment[];
+  videoUrls?: VideoUrlAttachment[];
   toolExecutor: ReturnType<typeof createSymbolToolExecutor>;
   requestedModel: string;
   maxRepairs: number;
@@ -48,6 +49,7 @@ export async function runDeltaOrAskPath(params: {
     projectStatusAndNotesBlock,
     customRulesBlock,
     attachments,
+    videoUrls,
     toolExecutor,
     requestedModel,
     maxRepairs,
@@ -81,6 +83,7 @@ USER REQUEST:
         modelOverride: options.model,
         effort: effectiveEffort,
         attachments,
+        videoUrls,
         toolExecutor,
         signal: options.signal,
         deadlineMs: options.deadlineMs,
@@ -94,6 +97,7 @@ USER REQUEST:
         modelOverride: options.model,
         effort: effectiveEffort,
         attachments,
+        videoUrls,
         signal: options.signal,
         deadlineMs: options.deadlineMs,
       });

@@ -140,3 +140,114 @@ export function formatBomPromptSection(bomText?: string): string {
   if (!clean) return '';
   return `\n\nUSER-PROVIDED BOM / PARTS INVENTORY (prioritize these parts; if any part is missing from installed KiCad libraries, select the closest verified KiCad/Maker alternative and explain the substitution clearly in each part's "why" field):\n${clean.slice(0, 4_000)}`;
 }
+
+export interface YouTubeVideoRef {
+  rawUrl: string;
+  canonicalUrl: string;
+  videoId: string;
+  timestampSec?: number;
+  startOffsetSec?: number;
+  endOffsetSec?: number;
+}
+
+const YOUTUBE_URL_PATTERN =
+  /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s)]+|shorts\/[A-Za-z0-9_-]{6,15}[^\s)]*|embed\/[A-Za-z0-9_-]{6,15}[^\s)]*)|youtu\.be\/[A-Za-z0-9_-]{6,15}[^\s)]*)/i;
+
+function parseYouTubeTimestamp(raw: string | null): number | undefined {
+  if (!raw) return undefined;
+  const s = raw.trim().toLowerCase();
+  if (/^\d+s?$/.test(s)) {
+    const n = Number.parseInt(s, 10);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  }
+  const hms = s.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+  if (hms && (hms[1] || hms[2] || hms[3])) {
+    const h = Number.parseInt(hms[1] ?? '0', 10);
+    const m = Number.parseInt(hms[2] ?? '0', 10);
+    const sec = Number.parseInt(hms[3] ?? '0', 10);
+    return h * 3600 + m * 60 + sec;
+  }
+  return undefined;
+}
+
+/**
+ * Extracts a public YouTube URL (watch?v=, youtu.be/, shorts/, embed/) and optional
+ * timestamp (`t=84s`, `t=1m24s`) so Gemini can natively watch the video via `fileData`.
+ * When a timestamp is given, scopes `videoMetadata` to a focused window around that
+ * moment (`t - 20s` .. `t + 120s`) for fast, high-precision schematic extraction.
+ */
+export function extractYouTubeVideoRef(text: string): YouTubeVideoRef | null {
+  const match = text.match(YOUTUBE_URL_PATTERN);
+  if (!match) return null;
+  const rawUrl = match[0].replace(/[.,;!?]+$/, '');
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+
+  let videoId = '';
+  if (/youtu\.be$/i.test(parsed.hostname)) {
+    videoId = parsed.pathname.replace(/^\/+/, '').split('/')[0] ?? '';
+  } else if (parsed.pathname.startsWith('/shorts/') || parsed.pathname.startsWith('/embed/')) {
+    videoId = parsed.pathname.split('/')[2] ?? '';
+  } else {
+    videoId = parsed.searchParams.get('v') ?? '';
+  }
+
+  videoId = videoId.trim();
+  if (!/^[A-Za-z0-9_-]{6,15}$/.test(videoId)) return null;
+
+  const timestampSec = parseYouTubeTimestamp(
+    parsed.searchParams.get('t') ?? parsed.searchParams.get('start'),
+  );
+  const startOffsetSec =
+    timestampSec !== undefined ? Math.max(0, timestampSec - 20) : undefined;
+  const endOffsetSec = timestampSec !== undefined ? timestampSec + 120 : undefined;
+
+  return {
+    rawUrl,
+    canonicalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+    videoId,
+    timestampSec,
+    startOffsetSec,
+    endOffsetSec,
+  };
+}
+
+const NON_YOUTUBE_VIDEO_URL_PATTERN =
+  /https?:\/\/(?:www\.|m\.)?(?:vimeo\.com\/\S+|tiktok\.com\/\S+|twitch\.tv\/\S+)/i;
+
+const CIRCUIT_DETAIL_HINT_PATTERN =
+  /\b(esp32|esp8266|arduino|pico|rp2040|stm32|atmega|ne555|555|lm7805|lm358|lm386|ams1117|tp4056|bme280|ssd1306|oled|hc-?sr04|mosfet|irf|irlz|l298|tb6612|pam8403|si47\d\d|relay|resistor|capacitor|diode|led|transistor|regulator|amplifier|sensor|motor|divider|filter|buck|boost)\b/i;
+
+/**
+ * Detects unsupported non-YouTube video platforms (Vimeo, TikTok, Twitch) pasted without a
+ * screenshot, BOM, or circuit description. Public YouTube URLs are supported natively via
+ * Gemini `fileData` video analysis.
+ */
+export function detectUnsupportedVideoUrlPrompt(
+  prompt: string,
+  opts?: { hasImage?: boolean; hasBom?: boolean },
+): { url: string; message: string } | null {
+  const match = prompt.match(NON_YOUTUBE_VIDEO_URL_PATTERN);
+  if (!match) return null;
+  if (opts?.hasImage || opts?.hasBom) return null;
+
+  const withoutUrl = prompt.replace(NON_YOUTUBE_VIDEO_URL_PATTERN, ' ').trim();
+  const hasCircuitDetail =
+    CIRCUIT_DETAIL_HINT_PATTERN.test(withoutUrl) && withoutUrl.length >= 30;
+  if (hasCircuitDetail) return null;
+
+  const url = match[0];
+  return {
+    url,
+    message:
+      `LabWare supports public YouTube links natively, but cannot watch videos hosted on ${url}.\n\n` +
+      `To build this circuit accurately, try one of these:\n` +
+      `• Attach a screenshot of the schematic/wiring frame from the video using the image button in the composer.\n` +
+      `• Paste the video's parts list / BOM or transcript excerpt.\n` +
+      `• Briefly describe the components & connections shown (e.g. "ESP32 + BME280 + SSD1306 OLED on 3.3V").`,
+  };
+}

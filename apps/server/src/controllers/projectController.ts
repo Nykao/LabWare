@@ -27,6 +27,7 @@ import {
   AddSchematicRequestSchema,
   ApplyOpsRequestSchema,
   BreadboardGenerateRequestSchema,
+  CloneProjectRequestSchema,
   CreateProjectRequestSchema,
   FirmwareStarterRequestSchema,
   OpenProjectRequestSchema,
@@ -43,7 +44,9 @@ import { generateBreadboardGuide } from '../breadboard/breadboardGenerator.js';
 import type { ServerContext } from '../models/serverContext.js';
 import {
   buildOpenProjectResponse,
+  cloneGitRepositoryToWorkspace,
   ensureStarterPcbLayout,
+  GitCloneError,
 } from '../services/projectService.js';
 import { mapKicadErrorStatus, parseJsonBody } from './httpErrors.js';
 
@@ -69,6 +72,42 @@ export function createProjectController(ctx: ServerContext) {
         const message = err instanceof Error ? err.message : String(err);
         const status = message.includes('already exists') ? 409 : 400;
         return c.json({ error: message }, status);
+      }
+    },
+
+    cloneProject: async (c: Context) => {
+      const parsed = await parseJsonBody(c, CloneProjectRequestSchema);
+      if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+      try {
+        const cloned = await cloneGitRepositoryToWorkspace({
+          workspaceDir: ctx.config.workspaceDir,
+          repoUrl: parsed.data.repoUrl,
+          name: parsed.data.name,
+          branch: parsed.data.branch,
+        });
+        const payload = await buildOpenProjectResponse(ctx, cloned.primarySchPath);
+        return c.json(
+          {
+            ...payload,
+            clonedRepo: {
+              repoUrl: cloned.repoUrl,
+              slug: cloned.slug,
+              projectDir: cloned.projectDir,
+              discoveredSchematics: cloned.discoveredSchematics,
+              initializedBlank: cloned.initializedBlank,
+            },
+          },
+          201,
+        );
+      } catch (err) {
+        if (err instanceof GitCloneError) {
+          return c.json({ error: err.message }, err.status);
+        }
+        if (err instanceof KicadCliError) {
+          return c.json({ error: err.message, code: err.code }, mapKicadErrorStatus(err));
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        return c.json({ error: message }, 400);
       }
     },
 

@@ -109,8 +109,26 @@ export async function openProjectApi(schPath: string) {
   return postJson<OpenProjectPayload>('/api/projects/open', { schPath });
 }
 
+export interface CloneProjectPayload extends OpenProjectPayload {
+  clonedRepo?: {
+    repoUrl: string;
+    slug: string;
+    projectDir: string;
+    discoveredSchematics: string[];
+    initializedBlank: boolean;
+  };
+}
+
 export async function createProjectApi(name: string) {
   return postJson<OpenProjectPayload>('/api/projects', { name, title: name });
+}
+
+export async function cloneProjectApi(params: {
+  repoUrl: string;
+  name?: string;
+  branch?: string;
+}) {
+  return postJson<CloneProjectPayload>('/api/projects/clone', params);
 }
 
 export async function addSchematicApi(projectDir: string, name: string) {

@@ -558,8 +558,45 @@ export async function addPcbToProject(options: {
   return { name: slug, pcbPath, mtimeMs: stat.mtimeMs };
 }
 
+const SKIP_SCAN_DIRS = new Set(['.git', 'node_modules', '.labware', 'dist', 'build', '.cache']);
+
+async function discoverKicadFilesInDir(
+  rootDir: string,
+  maxDepth: number,
+): Promise<{ schPaths: string[]; pcbPaths: string[] }> {
+  const schPaths: string[] = [];
+  const pcbPaths: string[] = [];
+
+  async function walk(dir: string, depth: number): Promise<void> {
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (depth >= maxDepth || entry.name.startsWith('.') || SKIP_SCAN_DIRS.has(entry.name)) {
+          continue;
+        }
+        await walk(path.join(dir, entry.name), depth + 1);
+      } else if (entry.isFile()) {
+        if (entry.name.endsWith('.kicad_sch')) {
+          schPaths.push(path.join(dir, entry.name));
+        } else if (entry.name.endsWith('.kicad_pcb')) {
+          pcbPaths.push(path.join(dir, entry.name));
+        }
+      }
+    }
+  }
+
+  await walk(rootDir, 0);
+  schPaths.sort((a, b) => {
+    const depthDiff = a.split(path.sep).length - b.split(path.sep).length;
+    return depthDiff !== 0 ? depthDiff : a.localeCompare(b);
+  });
+  pcbPaths.sort((a, b) => a.localeCompare(b));
+  return { schPaths, pcbPaths };
+}
+
 /**
- * Lists real KiCad projects inside `workspaceDir` (each folder containing one or more `.kicad_sch` & `.kicad_pcb` files).
+ * Lists real KiCad projects inside `workspaceDir` (each folder containing one or more `.kicad_sch` & `.kicad_pcb` files,
+ * including cloned Git repositories whose schematics live in subdirectories up to depth 3).
  */
 export async function listWorkspaceProjects(workspaceDir: string): Promise<ProjectSummary[]> {
   const resolvedRoot = path.resolve(workspaceDir);
@@ -574,12 +611,26 @@ export async function listWorkspaceProjects(workspaceDir: string): Promise<Proje
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     const projDir = path.join(resolvedRoot, entry.name);
     const files = await fs.readdir(projDir, { withFileTypes: true }).catch(() => []);
-    const allSchFiles = files.filter((f) => f.isFile() && f.name.endsWith('.kicad_sch'));
-    const schFile =
-      allSchFiles.find((f) => f.name === `${entry.name}.kicad_sch`) ?? allSchFiles[0];
-    if (!schFile) continue;
+    let allSchPaths = files
+      .filter((f) => f.isFile() && f.name.endsWith('.kicad_sch'))
+      .map((f) => path.join(projDir, f.name));
+    let allPcbPaths = files
+      .filter((f) => f.isFile() && f.name.endsWith('.kicad_pcb'))
+      .map((f) => path.join(projDir, f.name));
 
-    const schPath = path.join(projDir, schFile.name);
+    // Support cloned Git repositories where KiCad schematics live inside subfolders (e.g. hardware/, kicad/)
+    if (allSchPaths.length === 0) {
+      const discovered = await discoverKicadFilesInDir(projDir, 3);
+      allSchPaths = discovered.schPaths;
+      if (allPcbPaths.length === 0) {
+        allPcbPaths = discovered.pcbPaths;
+      }
+    }
+
+    const schPath =
+      allSchPaths.find((p) => path.basename(p) === `${entry.name}.kicad_sch`) ?? allSchPaths[0];
+    if (!schPath) continue;
+
     try {
       const [content, stat, lockedByKicad, state] = await Promise.all([
         fs.readFile(schPath, 'utf8'),
@@ -587,14 +638,13 @@ export async function listWorkspaceProjects(workspaceDir: string): Promise<Proje
         isSchematicLockedByKicad(schPath),
         readProjectLabwareState(schPath),
       ]);
-      const baseName = schFile.name.replace(/\.kicad_sch$/, '');
-      const candidatePro = path.join(projDir, `${baseName}.kicad_pro`);
+      const baseName = path.basename(schPath, '.kicad_sch');
+      const candidatePro = path.join(path.dirname(schPath), `${baseName}.kicad_pro`);
       const proPath = (await fileExists(candidatePro)) ? candidatePro : null;
 
       // Enumerate all schematics & PCBs belonging to this project (notes.md #43)
       const schematics: ProjectSchematicEntry[] = [];
-      for (const sf of allSchFiles) {
-        const sPath = path.join(projDir, sf.name);
+      for (const sPath of allSchPaths) {
         if (sPath === schPath) {
           schematics.push({
             name: baseName,
@@ -611,7 +661,7 @@ export async function listWorkspaceProjects(workspaceDir: string): Promise<Proje
               isSchematicLockedByKicad(sPath),
             ]);
             schematics.push({
-              name: sf.name.replace(/\.kicad_sch$/, ''),
+              name: path.basename(sPath, '.kicad_sch'),
               schPath: sPath,
               sha256: computeSha256(sContent),
               mtimeMs: sStat.mtimeMs,
@@ -624,14 +674,12 @@ export async function listWorkspaceProjects(workspaceDir: string): Promise<Proje
       }
       schematics.sort((a, b) => (a.schPath === schPath ? -1 : b.schPath === schPath ? 1 : a.name.localeCompare(b.name)));
 
-      const allPcbFiles = files.filter((f) => f.isFile() && f.name.endsWith('.kicad_pcb'));
       const pcbs: ProjectPcbEntry[] = [];
-      for (const pf of allPcbFiles) {
-        const pPath = path.join(projDir, pf.name);
+      for (const pPath of allPcbPaths) {
         try {
           const pStat = await fs.stat(pPath);
           pcbs.push({
-            name: pf.name.replace(/\.kicad_pcb$/, ''),
+            name: path.basename(pPath, '.kicad_pcb'),
             pcbPath: pPath,
             mtimeMs: pStat.mtimeMs,
           });

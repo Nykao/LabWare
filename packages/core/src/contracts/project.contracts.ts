@@ -7,6 +7,13 @@ export const CreateProjectRequestSchema = z.object({
 });
 export type CreateProjectRequestContract = z.infer<typeof CreateProjectRequestSchema>;
 
+export const CloneProjectRequestSchema = z.object({
+  repoUrl: z.string().trim().min(1, 'Git repository URL is required'),
+  name: z.string().trim().optional(),
+  branch: z.string().trim().optional(),
+});
+export type CloneProjectRequestContract = z.infer<typeof CloneProjectRequestSchema>;
+
 export const OpenProjectRequestSchema = z.object({
   schPath: z.string().trim().min(1, 'schPath is required'),
 });

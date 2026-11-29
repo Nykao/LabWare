@@ -15,6 +15,7 @@ import {
 import {
   addPcbApi,
   addSchematicApi,
+  cloneProjectApi,
   createProjectApi,
   exportPdfApi,
   fetchSystemBootstrap,
@@ -329,6 +330,49 @@ export function useWorkspaceController(params: {
         const msg = err instanceof Error ? err.message : String(err);
         setError(msg);
         appendLog('err', 'create', msg);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [appendLog, refreshProjects, setBusy, setError, upsertTabFromPayload],
+  );
+
+  const handleCloneProject = useCallback(
+    async (params: {
+      repoUrl: string;
+      name?: string;
+      branch?: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      setBusy(true);
+      setError(null);
+      appendLog('info', 'git', `Cloning ${params.repoUrl}…`);
+      try {
+        const { ok, status, data } = await cloneProjectApi(params);
+        if (!ok) {
+          const msg = data.error ?? `Failed to clone repository (HTTP ${status})`;
+          setError(msg);
+          appendLog('err', 'git', msg);
+          return { ok: false, error: msg };
+        }
+        upsertTabFromPayload(data, {
+          focus: true,
+          syncNote: data.clonedRepo?.initializedBlank ? 'Cloned · Starter Schematic' : 'Cloned from Git',
+        });
+        const count = data.clonedRepo?.discoveredSchematics.length ?? 1;
+        appendLog(
+          'ok',
+          'git',
+          data.clonedRepo?.initializedBlank
+            ? `Cloned ${params.repoUrl} → ${data.clonedRepo.slug} (initialized starter ${data.project.name}.kicad_sch)`
+            : `Cloned ${params.repoUrl} → ${data.clonedRepo?.slug ?? data.project.name} (${count} schematic${count === 1 ? '' : 's'} found)`,
+        );
+        void refreshProjects();
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(msg);
+        appendLog('err', 'git', msg);
+        return { ok: false, error: msg };
       } finally {
         setBusy(false);
       }
@@ -669,6 +713,7 @@ export function useWorkspaceController(params: {
     upsertTabFromPayload,
     openSchematic,
     handleCreateProject,
+    handleCloneProject,
     handleCloseTab,
     handleSaveProjectNotes,
     handleAddSchematicToProject,

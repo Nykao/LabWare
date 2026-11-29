@@ -1,31 +1,23 @@
 import type { InstalledDemoSchematic, ProjectSummary } from '@labware/core';
 import {
-  AlertCircle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Bug,
   Check,
   CheckCircle2,
   ChevronDown,
-  ClipboardCopy,
   Columns2,
   ExternalLink,
   Eye,
   FileCode2,
   FlaskConical,
-  FolderOpen,
-  FolderPlus,
-  ImagePlus,
   Layers,
-  Link2,
   Loader2,
   Maximize2,
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Square,
   Wrench,
   X,
@@ -39,7 +31,6 @@ import type {
   CanvasViewMode,
   GeminiQuotaStatus,
   GeneratePromptPayload,
-  InlineImageAttachment,
   OpenSchematicTab,
   PendingArchitecturePlan,
   PendingReviewProposal,
@@ -48,13 +39,7 @@ import type {
 import { BoardPlacementView } from './BoardPlacementView';
 import { BreadboardGuideView } from './BreadboardGuideView';
 import { LongRunStatusNotice } from './LongRunStatusNotice';
-
-const EXAMPLE_PROMPTS = [
-  'Voltage divider from 12V to 3.3V for an ADC input with a 100nF filter capacitor',
-  'ESP32-S3 with BME280 I2C sensor and a 330 ohm status LED',
-  'Arduino Uno driving a 12V DC motor via N-MOSFET with a flyback diode',
-  'Dim a 230V AC lamp with an ESP32',
-];
+import { WelcomeScreen } from './WelcomeScreen';
 
 interface CenterCanvasProps {
   tabs: OpenSchematicTab[];
@@ -93,6 +78,11 @@ interface CenterCanvasProps {
   onCloseTab: (schPath: string) => void;
   onOpenNewProjectPrompt: () => void;
   onCreateProject: (name: string) => void;
+  onCloneProject: (params: {
+    repoUrl: string;
+    name?: string;
+    branch?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onOpenSchematic: (schPath: string) => void;
   onGenerateFromPrompt: (payload: GeneratePromptPayload) => void;
   onZoomChange: (schPath: string, nextZoom: number) => void;
@@ -121,7 +111,7 @@ export function CenterCanvas({
   pendingArchitecture,
   pendingProposal,
   diffViewMode,
-  onViewModeChange,
+  onViewModeChange: _onViewModeChange,
   onRetryAction,
   onCopyDebugReport,
   onDebugWithAi,
@@ -138,6 +128,7 @@ export function CenterCanvas({
   onCloseTab,
   onOpenNewProjectPrompt,
   onCreateProject,
+  onCloneProject,
   onOpenSchematic,
   onGenerateFromPrompt,
   onZoomChange,
@@ -145,16 +136,6 @@ export function CenterCanvas({
   onRefreshTab,
   onOpenInPcbnew,
 }: CenterCanvasProps) {
-  const [welcomePrompt, setWelcomePrompt] = useState('');
-  const [welcomeSpecUrl, setWelcomeSpecUrl] = useState('');
-  const [welcomeBom, setWelcomeBom] = useState('');
-  const [welcomeImage, setWelcomeImage] = useState<InlineImageAttachment | null>(null);
-  const [showContextInputs, setShowContextInputs] = useState(false);
-  const [planFirst, setPlanFirst] = useState(false);
-  const [archTweaksDraft, setArchTweaksDraft] = useState('');
-  const imgInputRef = useRef<HTMLInputElement | null>(null);
-  const [welcomeNewName, setWelcomeNewName] = useState('');
-  const [welcomePath, setWelcomePath] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [showBetaMenu, setShowBetaMenu] = useState(false);
   const [selectedPartRef, setSelectedPartRef] = useState('');
@@ -179,34 +160,6 @@ export function CenterCanvas({
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef<{ x: number; y: number; origX: number; origY: number } | null>(null);
   const schematicViewportRef = useRef<HTMLDivElement | null>(null);
-
-  const handleWelcomeImagePick = (file: File | null) => {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result ?? '');
-      const commaIdx = dataUrl.indexOf(',');
-      if (commaIdx === -1) return;
-      setWelcomeImage({
-        mimeType: file.type || 'image/png',
-        dataBase64: dataUrl.slice(commaIdx + 1),
-        name: file.name,
-      });
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const submitWelcomeGenerate = () => {
-    if (!welcomePrompt.trim() || busy) return;
-    setArchTweaksDraft('');
-    onGenerateFromPrompt({
-      prompt: welcomePrompt.trim(),
-      specUrl: welcomeSpecUrl.trim() || undefined,
-      bomText: welcomeBom.trim() || undefined,
-      image: welcomeImage ?? undefined,
-      planFirst,
-    });
-  };
 
   useEffect(() => {
     if (!activeAiRun) {
@@ -883,524 +836,32 @@ export function CenterCanvas({
             </div>
           </div>
         ) : !activeTab ? (
-          <div className="welcome-card">
-            {error && lastFailedAction && (
-              <div className="banner-err" role="alert" style={{ flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', gap: 7, alignItems: 'flex-start' }}>
-                  <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
-                  <div style={{ fontSize: '0.78rem', lineHeight: 1.45 }}>
-                    <strong>Last generation failed:</strong> {error}
-                  </div>
-                </div>
-                <div className="btn-row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={busy}
-                    onClick={() => {
-                      onClearError();
-                      onRetryAction(lastFailedAction);
-                    }}
-                  >
-                    <RefreshCw size={12} aria-hidden="true" /> Restart / Retry
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={busy}
-                    onClick={() =>
-                      onDebugWithAi(
-                        error,
-                        lastFailedAction.kind === 'generate'
-                          ? lastFailedAction.payload.prompt
-                          : lastFailedAction.prompt,
-                      )
-                    }
-                  >
-                    <Bug size={12} aria-hidden="true" /> Debug with AI
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => void onCopyDebugReport()}
-                  >
-                    <ClipboardCopy size={12} aria-hidden="true" /> Copy Debug Report
-                  </button>
-                  <button type="button" className="btn" onClick={onClearError}>
-                    Dismiss
-                  </button>
-                </div>
-              </div>
-            )}
-            <div>
-              <h1>LabWare IDE for KiCad</h1>
-              <p className="muted" style={{ margin: '6px 0 0' }}>
-                Describe a circuit in plain language to generate a real, ERC-validated native KiCad{' '}
-                <code>.kicad_sch</code> schematic, or open existing schematics side-by-side in tabs.
-              </p>
-            </div>
-
-            <div className="section-card">
-              <div className="section-title">
-                <span className="btn-row">
-                  <Sparkles size={15} aria-hidden="true" /> Start a circuit from prompt
-                </span>
-                <button
-                  type="button"
-                  className={`badge ${
-                    geminiQuota.exhausted
-                      ? 'badge-quota-err'
-                      : geminiQuota.warning
-                        ? 'badge-warn'
-                        : geminiConfigured
-                          ? 'badge-ok'
-                          : 'badge-quota-err'
-                  }`}
-                  style={{ border: 0, cursor: 'pointer' }}
-                  title={
-                    geminiQuota.exhausted
-                      ? geminiQuota.reason || 'Gemini quota reached — click to open Settings and switch API key'
-                      : geminiQuota.warning
-                        ? geminiQuota.reason || 'Approaching Gemini rate or quota limit'
-                        : geminiConfigured
-                          ? 'Gemini API verified ready'
-                          : 'GEMINI_API_KEY not set — click to configure in Settings'
-                  }
-                  onClick={() => onOpenSettings?.()}
-                >
-                  {geminiQuota.state === 'auth_error'
-                    ? '✕ Invalid Gemini API Key'
-                    : geminiQuota.exhausted
-                      ? '✕ Gemini Quota Exceeded — Update Key'
-                      : geminiQuota.warning
-                        ? '⚠ Gemini Nearing Limit'
-                        : geminiConfigured
-                          ? '✓ Live Gemini Ready'
-                          : '✕ GEMINI_API_KEY Unset'}
-                </button>
-              </div>
-              {geminiQuota.exhausted && (
-                <div
-                  className="banner-err"
-                  role="alert"
-                  style={{ flexDirection: 'column', gap: 6, fontSize: '0.8rem' }}
-                >
-                  <div>
-                    <strong>
-                      {geminiQuota.state === 'auth_error'
-                        ? 'Invalid Gemini API Key:'
-                        : 'Gemini API Quota Exhausted:'}
-                    </strong>{' '}
-                    {geminiQuota.reason ||
-                      `Your current API key reached its token/rate limit (${geminiQuota.updatedAt ?? 'recent'}). You cannot run AI generation until you switch keys or quota resets.`}
-                  </div>
-                  <div className="btn-row" style={{ gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => onOpenSettings?.()}
-                    >
-                      Open Settings &amp; Switch Key
-                    </button>
-                    {onRecheckQuota && (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busy}
-                        onClick={onRecheckQuota}
-                      >
-                        <RefreshCw size={13} aria-hidden="true" /> Re-check Quota
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-              {!geminiQuota.exhausted && geminiQuota.warning && (
-                <div className="banner-info" role="status" style={{ fontSize: '0.78rem' }}>
-                  <strong>⚠ Early Quota Warning:</strong>{' '}
-                  {geminiQuota.reason || 'High recent API usage — approaching Gemini rate/quota limit.'}
-                </div>
-              )}
-              <textarea
-                id="welcome-generate-prompt"
-                name="welcomePrompt"
-                aria-label="Describe a circuit to generate"
-                className="composer-box"
-                rows={3}
-                value={welcomePrompt}
-                disabled={busy}
-                onChange={(e) => setWelcomePrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && welcomePrompt.trim() && !busy) {
-                    e.preventDefault();
-                    submitWelcomeGenerate();
-                  }
-                }}
-                placeholder="e.g. ESP32-S3 with BME280 I2C sensor and a 330 ohm status LED… (Enter to generate, Shift+Enter for new line)"
-              />
-
-              {/* Multimodal Reference Image / Spec URL / BOM Drawer (notes.md #20-22) */}
-              <div className="btn-row">
-                <input
-                  ref={imgInputRef}
-                  id="welcome-reference-image"
-                  name="welcomeReferenceImage"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    handleWelcomeImagePick(e.target.files?.[0] ?? null);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ fontSize: '0.71rem', padding: '3px 8px' }}
-                  disabled={busy}
-                  onClick={() => imgInputRef.current?.click()}
-                >
-                  <ImagePlus size={12} aria-hidden="true" />{' '}
-                  {welcomeImage ? `Image: ${welcomeImage.name}` : 'Attach Schematic Image'}
-                </button>
-                {welcomeImage && (
-                  <button
-                    type="button"
-                    className="btn btn-icon"
-                    title="Remove image"
-                    onClick={() => setWelcomeImage(null)}
-                  >
-                    <X size={11} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`btn ${showContextInputs ? 'btn-icon-active' : ''}`}
-                  style={{ fontSize: '0.71rem', padding: '3px 8px' }}
-                  disabled={busy}
-                  onClick={() => setShowContextInputs((v) => !v)}
-                >
-                  <Link2 size={12} aria-hidden="true" /> Spec URL / Parts BOM
-                </button>
-              </div>
-
-              {showContextInputs && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <input
-                    id="welcome-spec-url"
-                    name="welcomeSpecUrl"
-                    aria-label="Specification or datasheet URL"
-                    type="url"
-                    className="input-sm input-mono"
-                    value={welcomeSpecUrl}
-                    disabled={busy}
-                    onChange={(e) => setWelcomeSpecUrl(e.target.value)}
-                    placeholder="Optional spec / datasheet URL (https://…)"
-                  />
-                  <textarea
-                    id="welcome-parts-bom"
-                    name="welcomePartsBom"
-                    aria-label="Parts BOM"
-                    className="composer-box"
-                    rows={2}
-                    value={welcomeBom}
-                    disabled={busy}
-                    onChange={(e) => setWelcomeBom(e.target.value)}
-                    placeholder="Optional parts BOM (e.g. ESP32, BME280, SSD1306, 330R, Red LED — suggest alternatives for missing parts)…"
-                  />
-                </div>
-              )}
-
-              <div className="row-between">
-                <label
-                  htmlFor="welcome-plan-first"
-                  className="btn-row muted"
-                  style={{ cursor: 'pointer', fontSize: '0.72rem', gap: 5, flexWrap: 'nowrap' }}
-                  title="Review System Architecture (MCU, voltage domains, ICs, support passives & tradeoffs) before wiring the schematic"
-                >
-                  <input
-                    id="welcome-plan-first"
-                    name="planFirst"
-                    type="checkbox"
-                    disabled={busy}
-                    checked={planFirst}
-                    onChange={(e) => setPlanFirst(e.target.checked)}
-                  />
-                  <span>Plan First (Review Architecture)</span>
-                </label>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busy || !welcomePrompt.trim()}
-                  onClick={submitWelcomeGenerate}
-                >
-                  {activeAiRun ? (
-                    <>
-                      <Loader2 size={13} className="spin-icon" aria-hidden="true" />{' '}
-                      {planFirst ? 'Planning…' : 'Generating…'}
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={13} aria-hidden="true" />{' '}
-                      {planFirst ? 'Propose Architecture' : 'Generate Schematic'}
-                    </>
-                  )}
-                </button>
-              </div>
-
-              {/* Interactive Plan-First Architecture Review Card (v2.3 Pillar #6) */}
-              {pendingArchitecture && (
-                <div
-                  className="section-card"
-                  style={{ borderColor: 'var(--accent)', background: 'var(--bg-elevated)' }}
-                >
-                  <div className="section-title">
-                    <span className="btn-row">
-                      <Eye size={13} aria-hidden="true" /> Architecture Review —{' '}
-                      {pendingArchitecture.architecture.title}
-                    </span>
-                    <span className="badge badge-info">
-                      {pendingArchitecture.model} · {(pendingArchitecture.totalMs / 1000).toFixed(1)}s
-                    </span>
-                  </div>
-                  <div className="muted" style={{ fontSize: '0.74rem' }}>
-                    {pendingArchitecture.architecture.summary}
-                  </div>
-                  <div className="muted" style={{ fontSize: '0.72rem' }}>
-                    <strong>Voltage &amp; Power Plan:</strong>{' '}
-                    {pendingArchitecture.architecture.voltageDomainPlan}
-                    {pendingArchitecture.architecture.powerBudgetNote
-                      ? ` · ${pendingArchitecture.architecture.powerBudgetNote}`
-                      : ''}
-                  </div>
-                  {pendingArchitecture.architecture.requirements.length > 0 && (
-                    <div style={{ fontSize: '0.71rem' }}>
-                      <strong>Requirements Checklist:</strong>{' '}
-                      <span className="muted">
-                        {pendingArchitecture.architecture.requirements.join(' · ')}
-                      </span>
-                    </div>
-                  )}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    {pendingArchitecture.architecture.subsystems.map((sub, idx) => (
-                      <div
-                        key={idx}
-                        className="section-card"
-                        style={{ padding: '6px 8px', gap: 2, background: 'var(--bg-surface)' }}
-                      >
-                        <div className="row-between">
-                          <strong style={{ fontSize: '0.73rem' }}>
-                            {sub.subsystem}: <span className="mono">{sub.chosenPart}</span>
-                          </strong>
-                        </div>
-                        <div className="muted" style={{ fontSize: '0.7rem' }}>
-                          {sub.why}
-                        </div>
-                        {sub.mandatorySupportParts.length > 0 && (
-                          <div className="mono muted" style={{ fontSize: '0.67rem' }}>
-                            Support parts: {sub.mandatorySupportParts.join(', ')}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  {pendingArchitecture.architecture.tradeoffs.length > 0 && (
-                    <div className="muted" style={{ fontSize: '0.7rem' }}>
-                      <strong>Tradeoffs:</strong>{' '}
-                      {pendingArchitecture.architecture.tradeoffs.join(' · ')}
-                    </div>
-                  )}
-                  <input
-                    id="welcome-arch-tweaks"
-                    name="architectureTweaks"
-                    aria-label="Optional architecture tweaks before building"
-                    type="text"
-                    className="input-sm"
-                    disabled={busy}
-                    value={archTweaksDraft}
-                    onChange={(e) => setArchTweaksDraft(e.target.value)}
-                    placeholder="Optional tweak before building (e.g. Use LM386 mono instead of PAM8403, or ESP32 instead of Nano)…"
-                  />
-                  <div className="btn-row">
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={busy}
-                      onClick={() => {
-                        const tweaks = archTweaksDraft.trim() || undefined;
-                        setArchTweaksDraft('');
-                        onApproveArchitecture(pendingArchitecture, tweaks);
-                      }}
-                    >
-                      <Check size={12} aria-hidden="true" /> Approve &amp; Build Schematic
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={busy}
-                      onClick={() => {
-                        setArchTweaksDraft('');
-                        onDiscardArchitecture();
-                      }}
-                    >
-                      <X size={12} aria-hidden="true" /> Discard Plan
-                    </button>
-                  </div>
-                </div>
-              )}
-              <div className="btn-row">
-                <span className="muted" style={{ fontSize: '0.71rem' }}>
-                  Try a prompt:
-                </span>
-                {EXAMPLE_PROMPTS.map((sample) => (
-                  <button
-                    key={sample}
-                    type="button"
-                    className="btn"
-                    style={{ fontSize: '0.71rem', padding: '3px 8px' }}
-                    disabled={busy}
-                    onClick={() => setWelcomePrompt(sample)}
-                  >
-                    {sample.length > 44 ? `${sample.slice(0, 44)}…` : sample}
-                  </button>
-                ))}
-              </div>
-              {activeAiRun && activeAiRun.kind === 'generate' && (
-                <div className="banner-info" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div className="row-between">
-                    <span className="btn-row">
-                      <Loader2 size={13} className="spin-icon" aria-hidden="true" />
-                      <strong>Generating real KiCad schematic…</strong>
-                    </span>
-                    <span className="badge badge-info mono">{elapsedSec.toFixed(1)}s</span>
-                  </div>
-                  {activeAiRun.stages.map((st, idx) => (
-                    <div key={idx} className="mono" style={{ fontSize: '0.71rem' }}>
-                      {st.status === 'done' ? '✓' : '…'} {st.stage}
-                      {st.durationMs !== undefined ? ` (${st.durationMs}ms)` : ''} — {st.detail}
-                    </div>
-                  ))}
-                  {activeAiRun.repairs.map((rp) => (
-                    <div key={rp.attempt} className="mono" style={{ fontSize: '0.71rem', color: 'var(--warn)' }}>
-                      ↻ Repair {rp.attempt}/{rp.maxAttempts} ({rp.errorCount} err): {rp.summary}
-                    </div>
-                  ))}
-                  <LongRunStatusNotice
-                    run={activeAiRun}
-                    elapsedSec={elapsedSec}
-                    onOpenTerminal={onOpenTerminal}
-                    onCancelAiRun={onCancelAiRun}
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="section-card">
-              <div className="section-title">
-                <span className="btn-row">
-                  <FolderPlus size={14} aria-hidden="true" /> Create New KiCad Project
-                </span>
-              </div>
-              <div className="btn-row" style={{ flexWrap: 'nowrap' }}>
-                <input
-                  id="welcome-new-project-name"
-                  name="welcomeNewProjectName"
-                  aria-label="New KiCad project name"
-                  type="text"
-                  className="input-sm"
-                  value={welcomeNewName}
-                  onChange={(e) => setWelcomeNewName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && welcomeNewName.trim()) {
-                      onCreateProject(welcomeNewName.trim());
-                      setWelcomeNewName('');
-                    }
-                  }}
-                  placeholder="e.g. led-sync-test"
-                />
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busy || !welcomeNewName.trim()}
-                  onClick={() => {
-                    onCreateProject(welcomeNewName.trim());
-                    setWelcomeNewName('');
-                  }}
-                >
-                  <Plus size={13} aria-hidden="true" /> Create
-                </button>
-              </div>
-            </div>
-
-            {projects.length > 0 && (
-              <div className="section-card">
-                <div className="section-title">
-                  <span>Recent Workspace Projects</span>
-                </div>
-                <div className="btn-row">
-                  {projects.slice(0, 6).map((p) => (
-                    <button
-                      key={p.schPath}
-                      type="button"
-                      className="btn"
-                      onClick={() => onOpenSchematic(p.schPath)}
-                    >
-                      <FileCode2 size={13} aria-hidden="true" />
-                      <span>{p.name}.kicad_sch</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="section-card">
-              <div className="section-title">
-                <span className="btn-row">
-                  <FolderOpen size={14} aria-hidden="true" /> Open Existing .kicad_sch
-                </span>
-              </div>
-              <div className="btn-row" style={{ flexWrap: 'nowrap' }}>
-                <input
-                  id="welcome-open-sch-path"
-                  name="welcomeOpenSchematicPath"
-                  aria-label="Existing schematic file path"
-                  type="text"
-                  className="input-sm input-mono"
-                  value={welcomePath}
-                  onChange={(e) => setWelcomePath(e.target.value)}
-                  placeholder="/path/to/schematic.kicad_sch"
-                />
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy || !welcomePath.trim()}
-                  onClick={() => onOpenSchematic(welcomePath.trim())}
-                >
-                  Open
-                </button>
-              </div>
-              {demos.length > 0 && (
-                <div className="btn-row">
-                  <span className="muted">Installed KiCad demos:</span>
-                  {Array.from(
-                    new Map(demos.map((d) => [d.project, d])).values(),
-                  )
-                    .slice(0, 4)
-                    .map((d) => (
-                      <button
-                        key={d.path}
-                        type="button"
-                        className="btn"
-                        title={`${d.project} / ${d.name}`}
-                        onClick={() => setWelcomePath(d.path)}
-                      >
-                        {d.project} / {d.name.replace(/\.kicad_sch$/, '')}
-                      </button>
-                    ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <WelcomeScreen
+            projects={projects}
+            demos={demos}
+            busy={busy}
+            error={error}
+            lastFailedAction={lastFailedAction}
+            geminiConfigured={geminiConfigured}
+            geminiQuota={geminiQuota}
+            activeAiRun={activeAiRun}
+            elapsedSec={elapsedSec}
+            pendingArchitecture={pendingArchitecture}
+            onOpenSettings={onOpenSettings}
+            onRecheckQuota={onRecheckQuota}
+            onRetryAction={onRetryAction}
+            onCopyDebugReport={onCopyDebugReport}
+            onDebugWithAi={onDebugWithAi}
+            onOpenTerminal={onOpenTerminal}
+            onCancelAiRun={onCancelAiRun}
+            onClearError={onClearError}
+            onApproveArchitecture={onApproveArchitecture}
+            onDiscardArchitecture={onDiscardArchitecture}
+            onCreateProject={onCreateProject}
+            onCloneProject={onCloneProject}
+            onOpenSchematic={onOpenSchematic}
+            onGenerateFromPrompt={onGenerateFromPrompt}
+          />
         ) : viewMode === 'pcb' ? (
           <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minBlockSize: 0 }}>
             <div

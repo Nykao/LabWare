@@ -6,6 +6,7 @@ export function registerProjectRoutes(app: Hono, ctx: ServerContext): void {
   const ctrl = createProjectController(ctx);
   app.get('/api/projects', ctrl.listProjects);
   app.post('/api/projects', ctrl.createProject);
+  app.post('/api/projects/clone', ctrl.cloneProject);
   app.post('/api/projects/schematics', ctrl.addSchematic);
   app.post('/api/projects/pcbs', ctrl.addPcb);
   app.post('/api/projects/open', ctrl.openProject);

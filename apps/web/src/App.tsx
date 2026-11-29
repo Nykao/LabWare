@@ -507,6 +507,7 @@ export function App() {
                 onCloseTab={workspace.handleCloseTab}
                 onOpenNewProjectPrompt={() => workspace.setActivePath(null)}
                 onCreateProject={(name) => void workspace.handleCreateProject(name)}
+                onCloneProject={workspace.handleCloneProject}
                 onOpenSchematic={(schPath) => void workspace.openSchematic(schPath)}
                 onGenerateFromPrompt={(payload) => void agent.handleGenerateFromPrompt(payload)}
                 onZoomChange={workspace.handleZoomChange}

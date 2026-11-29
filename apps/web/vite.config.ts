@@ -5,9 +5,16 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: {
-      '@labware/core': path.resolve(__dirname, '../../packages/core/src/index.ts'),
-    },
+    alias: [
+      {
+        find: '@labware/core/contracts',
+        replacement: path.resolve(__dirname, '../../packages/core/src/contracts/index.ts'),
+      },
+      {
+        find: '@labware/core',
+        replacement: path.resolve(__dirname, '../../packages/core/src/index.ts'),
+      },
+    ],
   },
   server: {
     port: 5173,

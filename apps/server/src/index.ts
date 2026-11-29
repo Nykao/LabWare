@@ -69,6 +69,7 @@ import { AssistantProposalStore } from './assistant/proposalStore.js';
 import { generateBreadboardGuide } from './breadboard/breadboardGenerator.js';
 import { diagnoseFailureWithAi, LabWareDebugLogger } from './debug/debugLogger.js';
 import { AiRunRegistry } from './runs/runRegistry.js';
+import { AnalysisCacheService } from './services/analysisCacheService.js';
 
 export interface ServerDeps {
   config?: ServerConfig;
@@ -91,6 +92,7 @@ export function createServerApp(deps: ServerDeps = {}) {
   const architectureStore = new ArchitecturePlanStore();
   const runRegistry = new AiRunRegistry(config.workspaceDir);
   const debugLogger = new LabWareDebugLogger(config.workspaceDir);
+  const analysisCache = new AnalysisCacheService({ kicadCliPath: config.kicadCliPath });
 
   let cachedSymbolIndexPromise: Promise<SymbolLibraryIndex> | null = deps.symbolIndex
     ? Promise.resolve(deps.symbolIndex)
@@ -107,12 +109,10 @@ export function createServerApp(deps: ServerDeps = {}) {
 
   const buildOpenProjectResponse = async (schPath: string) => {
     const { captured, undoSnapshotId, opened } = await captureExternalKicadSnapshotIfChanged(schPath);
-    const cliOpts = { cliPath: config.kicadCliPath };
-    const [validation, svg, bom] = await Promise.all([
-      runUnifiedValidation(opened.schPath, cliOpts),
-      exportSchematicSvg(opened.schPath, undefined, cliOpts),
-      exportSchematicBom(opened.schPath, undefined, cliOpts),
-    ]);
+    const { validation, svg, bom } = await analysisCache.getOpenArtifacts(
+      opened.schPath,
+      opened.sha256,
+    );
     return {
       capturedExternalSnapshot: captured
         ? { ...captured, undoSnapshotId }
@@ -297,9 +297,7 @@ export function createServerApp(deps: ServerDeps = {}) {
     if (params.force || !exists || isBlankKicadPcb(existing)) {
       const nonPower = opened.parsed.symbols.filter((s) => !s.isPower);
       if (nonPower.length > 0) {
-        const netlistOut = await exportSchematicNetlist(opened.schPath, undefined, {
-          cliPath: config.kicadCliPath,
-        });
+        const netlistOut = await analysisCache.getNetlist(opened.schPath, opened.sha256);
         const parsedNetlist = parseKicadNetlist(netlistOut.rawSexpr);
         const compiled = compileBoardLayoutToKicadPcb({
           symbols: opened.parsed.symbols,
@@ -455,9 +453,7 @@ export function createServerApp(deps: ServerDeps = {}) {
     }
     try {
       const opened = await openKicadProject(schPath);
-      const netlistOut = await exportSchematicNetlist(opened.schPath, undefined, {
-        cliPath: config.kicadCliPath,
-      });
+      const netlistOut = await analysisCache.getNetlist(opened.schPath, opened.sha256);
       const parsedNetlist = parseKicadNetlist(netlistOut.rawSexpr);
       const layout = computeBoardPlacementLayout(opened.parsed.symbols, parsedNetlist);
       return c.json(layout);
@@ -590,9 +586,7 @@ export function createServerApp(deps: ServerDeps = {}) {
     }
     try {
       const opened = await openKicadProject(schPath);
-      const netlistOut = await exportSchematicNetlist(opened.schPath, undefined, {
-        cliPath: config.kicadCliPath,
-      });
+      const netlistOut = await analysisCache.getNetlist(opened.schPath, opened.sha256);
       const parsedNetlist = parseKicadNetlist(netlistOut.rawSexpr);
       const starter = generateFirmwareStarter({
         projectName: opened.name,
@@ -616,9 +610,7 @@ export function createServerApp(deps: ServerDeps = {}) {
     }
     try {
       const opened = await openKicadProject(schPath);
-      const netlistOut = await exportSchematicNetlist(opened.schPath, undefined, {
-        cliPath: config.kicadCliPath,
-      });
+      const netlistOut = await analysisCache.getNetlist(opened.schPath, opened.sha256);
       const parsedNetlist = parseKicadNetlist(netlistOut.rawSexpr);
       const advisor = generatePcbStackupOptions(opened.parsed.symbols, parsedNetlist);
       return c.json(advisor);

@@ -5,6 +5,7 @@
     "jsx": "react-jsx",
     "noEmit": true,
     "paths": {
+      "@labware/core/contracts": ["../../packages/core/src/contracts/index.ts"],
       "@labware/core": ["../../packages/core/src/index.ts"]
     }
   },

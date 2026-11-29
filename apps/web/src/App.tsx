@@ -16,6 +16,7 @@ import {
   PanelBottom,
   PanelLeft,
   PanelRight,
+  PenLine,
   RotateCcw,
   Settings,
   ShieldAlert,
@@ -536,10 +537,8 @@ export function App() {
             });
           }
           if (!cancelled && saved.viewMode) {
-            setViewMode(saved.viewMode);
-          }
-          if (!cancelled && saved.activePcbPath) {
-            setActivePcbPath(saved.activePcbPath);
+            // Keep secondary beta view modes (PCB / Board Preview / Breadboard) paused; always resume in Schematic view.
+            setViewMode('schematic');
           }
         }
 
@@ -2004,6 +2003,23 @@ export function App() {
               }}
             >
               <GraduationCap size={18} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={`activity-btn ${
+                leftOpen && activityView === 'notes' ? 'activity-btn-active' : ''
+              }`}
+              title="Project Notes & Ideas (Shared with LabWare AI)"
+              aria-label="Project Notes"
+              onClick={() => {
+                if (leftOpen && activityView === 'notes') setLeftOpen(false);
+                else {
+                  setActivityView('notes');
+                  setLeftOpen(true);
+                }
+              }}
+            >
+              <PenLine size={18} aria-hidden="true" />
             </button>
           </div>
 

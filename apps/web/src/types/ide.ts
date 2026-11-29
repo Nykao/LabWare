@@ -8,7 +8,7 @@ import type {
 } from '@labware/core';
 
 export type IdeTheme = 'dark' | 'light';
-export type ActivityView = 'explorer' | 'symbols' | 'history' | 'learn' | 'settings' | 'status';
+export type ActivityView = 'explorer' | 'symbols' | 'history' | 'learn' | 'notes' | 'settings' | 'status';
 export type BottomPanelTab = 'problems' | 'output' | 'bom' | 'handoff' | 'terminal';
 export type AgentMode = 'auto' | 'review' | 'ask';
 export type AiEffortLevel = 'minimal' | 'low' | 'medium' | 'high';
